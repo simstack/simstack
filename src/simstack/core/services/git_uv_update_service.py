@@ -96,7 +96,12 @@ class GitUvUpdateService(RestartService):
         await self._run_command(["git", "fetch", "--all", "--prune"], retries=3)
 
         git_output = await self._run_command(["git", "pull", "--recurse-submodules" ], retries=3)
-        git_changed = "Already up to date." not in git_output
+        # No change when git says so in English ("Already up to date.") or
+        # German ("Bereits aktuell.") -- other locales/streams are not matched.
+        git_changed = (
+            "already up to date" not in git_output.lower()
+            and "bereits aktuell" not in git_output.lower()
+        )
 
         # Clear the stash now that we've pulled
         # await self._run_command(["git", "stash", "drop"], ignore_error=True)
