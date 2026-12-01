@@ -1,46 +1,32 @@
-<!-- '''this is a README for the user-specified "extras"/optional dependencies''' -->
+# Optional Python packages for workflow repositories
 
-# User specified dependencies
+Declare optional groups under `[project.optional-dependencies]` in the workflow
+repository's `pyproject.toml` and include them in `uv.lock`. This example
+declares a group named `analysis`.
 
-Usually optional dependencies are used in projects that have e.g. a gui and a non-gui version, so that the installation from
-`pyproject.toml`only requires the ones that not everyone needs and then an installation with e.g. `uv sync --locked --extra NAME_OF_OPTIONAL_DEPENDENCY`if using uv or similar for other systems.
-
-## Adding optinal dependencies
-
-Dependencies should only be added now as an INTERIM solution or a general dependency that is of use to all project users.
-After adding it to `pyproject.toml`, record resource-specific defaults in
-`user_extra_config.toml` at the workflow repository root and include it in the
-published revision. Server also accepts per-resource extras overrides when
-publishing a repository revision.
-
-Server records the selected extras with the pinned repository revision. Runner
-prepares that revision using `uv sync --locked --extra NAME_OF_OPTIONAL_DEPENDENCY`
-through the API control flow. Different revisions and extras profiles use separate
-runtimes; preparing a new runtime preserves environments used by running tasks.
-
-
-## Content of the config file
-
-you need a valid toml file containing the section `[optional_dependencies_desired_by_ressource]`
-This then contains key value pairs where the key corresponds to the string of the "Resource-class" value and a list over the extra.
-e.g. 
-
-`int-nano=["rmsd_analysis"]`
-
-## For devs
-
-If you plan to modify this - take care of the following things: 
-
-    - the tomllib makes nested dicts.  
-    - the `Resource`class has some overrides. 
-
-
-## TLDR
-
-add `user_extra_config.toml` to the workflow repository before publishing its revision.
-It should contain something like 
+```toml
+[project.optional-dependencies]
+analysis = ["pandas"]
 ```
-[optional_dependencies_desired_by_ressource]
-int-nano=["rmsd_analysis"]
-```
-and contain a keywoard specified as optional dependencies in the `pyproject.toml.` 
+
+In **Profile > Workflow repositories**, review the verified Git commit. SimStack
+offers the groups declared in that commit. Select the groups for Server
+registration and for each Runner resource separately, then publish the version.
+An empty selection installs only the required packages.
+
+Server records the choices with the published revision and remembers the last
+successful choices for that repository and branch. A branch without saved choices
+starts with required packages only. Publishing the same commit with the same
+effective choices reuses the version and saves the choices for that branch.
+
+Automatic updates reuse the tracked branch's last successful choices. If a new
+commit drops a selected group, SimStack blocks publication and keeps the active
+version available. The update error names the group and identifies Server
+registration or the affected Runner resource. Review the new commit and publish
+with the groups it still declares.
+
+Runner prepares the pinned revision using `uv sync --locked` with its saved
+groups. Each runtime uses its revision's package choices, and new preparation
+preserves environments still used by tasks. New API/S3 runtimes take their
+selections from the published revision. The legacy `user_extra_config.toml` file
+is no longer read for these runtimes.

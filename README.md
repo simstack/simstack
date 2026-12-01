@@ -24,14 +24,16 @@ permissions `0600`. Runner uses the Server API; MongoDB and object storage
 credentials belong only to Server.
 
 Connect a workflow by entering its SSH or HTTPS clone URL and selecting a
-branch. For private SSH repositories, add your public key to the Git host and
-explicitly confirm its host-key fingerprints. Server checks out the pinned
-source temporarily, runs `uv sync --locked`, and publishes the catalogue using
-the existing recursive builders. Optional automatic updates follow the chosen
-branch. Runner receives preparation commands through its control poll, clones
-the pinned Git source into a version-specific cache, prepares its resource
-extras, and reports ready after Git and `uv` succeed. Busy resources defer new
-preparation while existing tasks continue with their original versions.
+branch. For private SSH repositories, add your public key to the Git host with
+read access and explicitly confirm its host-key fingerprints. Server checks
+out the pinned source temporarily, runs `uv sync --locked`, and publishes the
+catalogue using the existing recursive builders. Select [optional Python
+packages](doc/source/user_specified_optional_dependencies.md) for Server and
+each Runner when publishing. Automatic updates follow the tracked branch and
+reuse its last successful package choices. Runner receives preparation
+commands through its control poll, clones the pinned source into a
+version-specific cache, and reports readiness for its own package selection.
+Busy resources defer preparation while existing tasks keep their revisions.
 Existing workflow functions, resource assignments and machine execution
 profiles remain the execution contract.
 
