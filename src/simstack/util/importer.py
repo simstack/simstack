@@ -115,7 +115,7 @@ async def import_artifact_generator(descriptor, *, task=None):
     if len(parts) < 2 or any(not part.isidentifier() for part in parts):
         raise ValueError("An artifact generator requires its full module and function path")
     revision = task.repository_revision if task is not None else context.server.requests.revision()
-    root = await prepare_task_runtime(SimpleNamespace(repository_revision=revision)) if revision else context.config.project_root
+    root = await prepare_task_runtime(task if task is not None else SimpleNamespace(repository_revision=revision)) if revision else context.config.project_root
     module = _artifact_module(".".join(parts[:-1]), Path(root))
     function = getattr(module, parts[-1])
     if not callable(function):

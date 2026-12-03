@@ -31,7 +31,7 @@ class RunnerControlService(BaseService):
             commands.insert(0, self._pending_restart)
         for command in commands:
             if command["action"] == "prepare_repository":
-                if state.get("busy") or command.get("status") == "deferred_busy":
+                if command.get("status") == "deferred_busy" or (state.get("busy") and not command.get("payload", {}).get("attest_runtime")):
                     continue
                 key_version = state.get("ssh_key_version")
                 key_status = state.get("ssh_key_status")
@@ -49,7 +49,8 @@ class RunnerControlService(BaseService):
                 return
 
     async def prepare_repository(self, command, *, requires_reinstall=False):
-        from simstack.util.repository_runtime import prepare_repository
+        import asyncio
+        from simstack.util.repository_runtime import prepare_repository, resolved_runtime, runtime_python
 
         # The Server checks persisted task states and reserves preparation
         # atomically with claim admission. Never infer this from local processes.
@@ -62,14 +63,17 @@ class RunnerControlService(BaseService):
             })
             return
         try:
-            await prepare_repository(command["payload"], repair_runtime=True)
+            root = await prepare_repository(command["payload"], repair_runtime=True)
+            result = {"status": "ready"}
+            if command["payload"].get("attest_runtime"):
+                result["runtime"] = await asyncio.to_thread(resolved_runtime, runtime_python(root))
         except Exception:
             await self.control.acknowledge_control(command["id"], {
                 "status": "failed",
                 "error": "Repository preparation failed; check Git host trust, access, pinned revisions, uv.lock and extras",
             })
         else:
-            await self.control.acknowledge_control(command["id"], {"status": "ready"})
+            await self.control.acknowledge_control(command["id"], result)
 
 
     async def refresh_container_credentials(self):

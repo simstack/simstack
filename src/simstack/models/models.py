@@ -18,11 +18,14 @@ class ModelMapping(Model):
     mapping: full name - path relative to project root in module.module.class/function format
     """
 
-    name: str = Field(unique=True)
-    mapping: str = Field(unique=True)
+    name: str
+    mapping: str
     version: Optional[str] = None
     repository_revision: Optional[str] = None
     repository_version: Optional[int] = None
+    commit_sha: Optional[str] = None
+    registration_extras: List[str] = Field(default_factory=list)
+    previous_versions_count: int = 0
     json_schema: Optional[str] = None
     value_schema: Optional[str] = None
     ui_schema: Optional[str] = None
@@ -36,11 +39,14 @@ class DataMapping(EmbeddedModel):
 
 
 class NodeModel(Model):
-    name: str = Field(unique=True)
-    function_mapping: str = Field(unique=True)
+    name: str
+    function_mapping: str
     version: Optional[str] = None
     repository_revision: Optional[str] = None
     repository_version: Optional[int] = None
+    commit_sha: Optional[str] = None
+    registration_extras: List[str] = Field(default_factory=list)
+    previous_versions_count: int = 0
     input_mappings: List[DataMapping]
     result_mappings: List[DataMapping] = Field(default_factory=list)
     called_nodes: List[str] = Field(default_factory=list)

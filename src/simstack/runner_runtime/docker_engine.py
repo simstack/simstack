@@ -274,6 +274,8 @@ def build_docker_command(
         "-v", f"{workdir}:{CONTAINER_WORKDIR}",
         "-v", f"{workdir}:{LEGACY_CONTAINER_WORKDIR}",
         *project_mount_args,
+        *(["--entrypoint", environment.python] if environment.python else []),
         image,
+        *(["-m", "simstack.core.run_node"] if environment.python else []),
         *task_args,
     ]

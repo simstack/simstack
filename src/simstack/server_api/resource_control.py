@@ -68,11 +68,11 @@ class ResourceControlAPI:
             "POST", f"/runner/control/{command_id}/ack", result
         )
 
-    async def repository_revision(self, revision):
+    async def repository_revision(self, revision, *, task_id=None):
         if self.requests.authorization in {"user", "local"}:
-            return await self.requests.read(f"/repositories/{revision}")
+            return await self.requests.read(f"/repositories/{revision}", task_id=str(task_id) if task_id else None)
         return await self.requests.transport.json(
-            "GET", f"/runner/repositories/{revision}"
+            "GET", f"/runner/repositories/{revision}" + (f"?task_id={task_id}" if task_id else "")
         )
 
     async def reconcile_repositories(self, inventory):

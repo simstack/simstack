@@ -25,6 +25,19 @@ def task_project_root(entry, fallback=None):
     )
 
 
+def task_python_paths(entry, project_root, configured=(), inherited=None):
+    root = Path(project_root)
+    paths = [str(root)]
+    if getattr(entry, "resolved_environment", None):
+        paths.append(str(root / "src"))
+        paths.extend(str(path) for path in configured if Path(path).is_relative_to(root))
+    else:
+        paths.extend(map(str, configured))
+        if inherited:
+            paths.append(inherited)
+    return list(dict.fromkeys(paths))
+
+
 def task_launch_command(entry, resource, project_root, *, in_docker=False, local_user=False):
     """Use the prepared revision's interpreter, or the installed Core runtime."""
     from simstack.util.repository_runtime import runtime_python

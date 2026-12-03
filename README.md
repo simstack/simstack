@@ -27,12 +27,11 @@ Connect a workflow by entering its SSH or HTTPS clone URL and selecting a
 branch. For private SSH repositories, add your public key to the Git host with
 read access and explicitly confirm its host-key fingerprints. Server checks
 out the pinned source temporarily, runs `uv sync --locked`, and publishes the
-catalogue using the existing recursive builders. Select [optional Python
-packages](doc/source/user_specified_optional_dependencies.md) for Server and
-each Runner when publishing. Automatic updates follow the tracked branch and
-reuse its last successful package choices. Runner receives preparation
-commands through its control poll, clones the pinned source into a
-version-specific cache, and reports readiness for its own package selection.
+catalogue using the existing recursive builders. Publish each commit once with
+the discovery groups Server needs. The version dialog and Submit share
+per-version, per-Runner defaults. Submit can also apply a group selection to
+one run. Runner prepares the pinned source and selected environment before
+execution. See [optional Python packages](doc/source/user_specified_optional_dependencies.md).
 Busy resources defer preparation while existing tasks keep their revisions.
 Existing workflow functions, resource assignments and machine execution
 profiles remain the execution contract.

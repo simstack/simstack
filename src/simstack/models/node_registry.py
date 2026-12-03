@@ -64,6 +64,8 @@ class NodeRegistry(Model):
     version: Optional[str] = None
     repository_revision: Optional[str] = None
     repository_version: Optional[int] = None
+    runner_groups: list[str] | None = None
+    resolved_environment: dict | None = None
     # Store project identity without loading its record for task execution.
     project: Optional[ObjectId] = Field(default=None)
     category: Optional[str] = None

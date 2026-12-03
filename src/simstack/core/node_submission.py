@@ -217,6 +217,9 @@ async def submit_invocation(
     node._parent_execution = dict(invocation["parent_execution"]) if node.parent_id else None
     node._dependency_server = context.server if node.parent_id else None
     resolved = await context.server.tasks.resolve_invocation(invocation, request_id=str(uuid4()))
+    environment = resolved.get("resolved_environment")
+    if environment:
+        invocation["runner_groups"] = environment["groups"]
     from simstack.server_api.scientific_values import contains_file_values
     prepared = None
     cached = None
@@ -278,6 +281,12 @@ async def submit_invocation(
         "inline": inline,
         "expected_route": cached["route"] if inline else None,
     }
+    if local_root and environment and environment.get("runtime") and not effective.in_docker:
+        import asyncio
+        import sys
+        from simstack.util.repository_runtime import resolved_runtime
+        local_runtime = await asyncio.to_thread(resolved_runtime, Path(sys.executable))
+        payload["local_runtime_fingerprint"] = local_runtime["fingerprint"]
     reservation = None
     intent = None
     if node.parent_id or local_root:

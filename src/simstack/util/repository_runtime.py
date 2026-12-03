@@ -34,7 +34,7 @@ def prepare_environment(source: Path, *, extras: list[str], runtime: Path | None
     env["UV_PROJECT_ENVIRONMENT"] = str(runtime)
     env["UV_NO_PROGRESS"] = "1"
     if "project" in manifest:
-        command = [uv, "sync", "--locked", "--python", sys.executable, "--no-install-package", "simstack"]
+        command = [uv, "sync", "--locked", "--no-default-groups", "--python", sys.executable, "--no-install-package", "simstack"]
         for extra in extras:
             command += ["--extra", extra]
     else:
@@ -262,6 +262,22 @@ def runtime_python(root: Path) -> Path:
     return root/".venv"/("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
+def resolved_runtime(python: Path) -> dict:
+    """Identify the installed distributions, interpreter, ABI and platform SDK."""
+    probe = """
+import hashlib, importlib.metadata, json, platform, sysconfig
+from simstack.runner_runtime.core_build import core_build_identity
+packages = sorted((dist.metadata["Name"].lower(), dist.version) for dist in importlib.metadata.distributions() if dist.metadata.get("Name"))
+runtime = {"python": platform.python_implementation() + " " + platform.python_version(),
+           "platform": sysconfig.get_platform(), "core_build": core_build_identity()}
+identity = [runtime, sysconfig.get_config_var("SOABI"), packages]
+runtime["fingerprint"] = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+print(json.dumps(runtime))
+"""
+    return json.loads(subprocess.check_output([str(python), "-I", "-c", probe],
+                      stderr=subprocess.PIPE, text=True, timeout=60))
+
+
 def verify_runtime_core(root: Path) -> None:
     """Check the interpreter's actual import, not only its preparation marker."""
     identity = subprocess.check_output([
@@ -332,6 +348,8 @@ def _cache_revision(descriptor, *, cache: Path, repair_runtime=False) -> Path:
     profile = hashlib.sha256(json.dumps(descriptor.get("extras", []), sort_keys=True).encode()).hexdigest()[:12]
     core_build = core_build_identity()
     key = revision+"-"+profile+"-"+core_build[:12]
+    if descriptor.get("attest_runtime"):
+        key += "-profile"
     root = cache/key
     lock_file = cache/(key+".lock")
     with cache_lock(lock_file):
@@ -339,6 +357,8 @@ def _cache_revision(descriptor, *, cache: Path, repair_runtime=False) -> Path:
         expected = {"repository_revision": revision, "commit_sha": descriptor["commit_sha"], "submodules": descriptor["submodules"],
                     "extras": descriptor.get("extras", []), "git_metadata": descriptor.get("git_metadata", []),
                     "core_build": core_build}
+        if descriptor.get("attest_runtime"):
+            expected["attest_runtime"] = True
         if root.exists():
             if not marker.is_file() or json.loads(marker.read_text()) != expected:
                 raise RuntimeError("Repository runtime cache differs from its pin; retain it until its tasks finish")
@@ -402,7 +422,10 @@ def prepared_repositories(*, cache: Path | None = None) -> list[dict]:
             verify_source(root, value)
             verify_workflow_protocol(root)
             verify_runtime_core(root)
-            inventory.append({"repository_revision": revision, "extras": sorted(set(extras))})
+            item = {"repository_revision": revision, "extras": sorted(set(extras))}
+            if value.get("attest_runtime"):
+                item["runtime"] = resolved_runtime(runtime_python(root))
+            inventory.append(item)
         except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError):
             continue
     return inventory
@@ -421,6 +444,9 @@ async def prepare_task_runtime(entry) -> Path | None:
     revision = getattr(entry, "repository_revision", None)
     if not revision:
         return None
+    settings = getattr(entry, "resolved_environment", None) or {}
+    groups = getattr(entry, "runner_groups", None)
+    task_pin = {"task_id": str(entry.id)} if getattr(entry, "id", None) else {}
     mounted = os.environ.get("SIMSTACK_REPOSITORY_ROOT")
     from simstack.core.context import context
     if context.server.requests.authorization in {"user", "local"}:
@@ -432,16 +458,28 @@ async def prepare_task_runtime(entry) -> Path | None:
             if os.environ.get("SIMSTACK_REPOSITORY_REVISION") != revision:
                 raise RuntimeError("Mounted repository does not match the task revision")
         else:
-            descriptor = await context.server.resource.repository_revision(revision)
+            descriptor = await context.server.resource.repository_revision(revision, **task_pin)
             verify_source(root, descriptor)
+        if settings and await asyncio.to_thread(resolved_runtime, Path(sys.executable)) != settings.get("runtime"):
+            raise RuntimeError("Local interpreter differs from the job's recorded Python environment")
         return root
     if mounted:
         root = Path(mounted).resolve(strict=True)
         verify_workflow_protocol(root)
         marker = root/".simstack-repository.json"
         value = json.loads(marker.read_text()) if marker.is_file() else {}
-        if value.get("repository_revision") != revision or value.get("core_build") != core_build_identity():
+        if (value.get("repository_revision") != revision or value.get("core_build") != core_build_identity()
+                or groups is not None and value.get("extras") != groups):
             raise RuntimeError("Mounted repository does not match the task revision")
+        if settings and await asyncio.to_thread(resolved_runtime, Path(sys.executable)) != settings.get("runtime"):
+            raise RuntimeError("Container interpreter differs from the job's recorded Python environment")
         return root
-    descriptor = await context.server.resource.repository_revision(revision)
-    return await prepare_repository(descriptor)
+    descriptor = await context.server.resource.repository_revision(revision, **task_pin)
+    if groups is not None:
+        descriptor["extras"] = groups
+    root = await prepare_repository(descriptor)
+    if settings:
+        actual = await asyncio.to_thread(resolved_runtime, runtime_python(root))
+        if settings.get("runtime") != actual:
+            raise RuntimeError("Prepared interpreter differs from the job's recorded Python environment")
+    return root

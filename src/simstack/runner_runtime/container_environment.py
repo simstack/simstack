@@ -1,6 +1,7 @@
 """Prepare credentials, repository mounts and environment for a task container."""
 
 import logging
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -78,6 +79,7 @@ class ContainerEnvironment:
     mounts: list[tuple[Path, str]]
     project_root: str
     docker_auth_args: list[str]
+    python: str | None = None
 
 
 async def prepare_container_environment(
@@ -108,6 +110,7 @@ async def prepare_container_environment(
             if "TMP_BASE_DIR" in container_environment:
                 slurm_keys += ("TMP_BASE_DIR",)
     container_auth_args = []
+    python = None
     if container_environment.get("SIMSTACK_MACHINE_CONFIG"):
         machine_config = Path(container_environment["SIMSTACK_MACHINE_CONFIG"])
         project_file_mounts.append((machine_config, "/simstack-machine-config.toml:ro"))
@@ -118,6 +121,19 @@ async def prepare_container_environment(
         container_project_root = "/simstack-source"
         container_environment["SIMSTACK_REPOSITORY_ROOT"] = container_project_root
         container_environment["PYTHONPATH"] = "/simstack-core:/simstack-source/src:/simstack-source"
+        if getattr(registry_entry, "resolved_environment", None):
+            from simstack.util.repository_runtime import runtime_python
+            root = execution_environment.task_project_root(registry_entry, context.config.project_root)
+            # uv uses absolute paths for editable installs and the interpreter.
+            # Bind these at their prepared locations, even inside an image with
+            # its own Python, while leaving its native programs and data available.
+            project_file_mounts.append((root, f"{root}:ro"))
+            for prefix in dict.fromkeys((Path(sys.base_prefix), Path(sys.prefix))):
+                if str(prefix) not in {"/", "/usr", "/usr/local"} and not prefix.is_relative_to(root):
+                    project_file_mounts.append((prefix, f"{prefix}:ro"))
+            python = str(runtime_python(root))
+            container_environment["PYTHONPATH"] = f"{root}/src:{root}"
+
     if container_environment.get("SIMSTACK_RUNNER_CREDENTIALS"):
         if backend == "docker":
             from simstack.runner_runtime.runner_credentials import (
@@ -137,5 +153,5 @@ async def prepare_container_environment(
                 container_environment["APPTAINERENV_" + key] = container_environment[key]
     return ContainerEnvironment(
         container_environment, forward_keys,
-        project_file_mounts, container_project_root, container_auth_args,
+        project_file_mounts, container_project_root, container_auth_args, python,
     )

@@ -261,7 +261,7 @@ class NodeExecutionService(BaseService):
 
             if queue == "default":
                 # Managed science always owns a supervised process, including foreground mode.
-                from simstack.runner_runtime.execution_environment import task_project_root, task_environment, task_launch_command
+                from simstack.runner_runtime.execution_environment import task_project_root, task_environment, task_launch_command, task_python_paths
                 project_root = str(task_project_root(registry_entry, context.config.project_root))
                 cmd = task_launch_command(registry_entry, self._resource_name, project_root)
 
@@ -271,20 +271,8 @@ class NodeExecutionService(BaseService):
                         subprocess, "CREATE_NEW_PROCESS_GROUP", 0
                     ) | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
 
-                python_path_entries = [project_root]
-                python_path_entries.extend(
-                    str(path)
-                    for path in (
-                        getattr(context.config, "python_paths", None) or []
-                    )
-                )
-                if os.environ.get("PYTHONPATH"):
-                    python_path_entries.append(os.environ["PYTHONPATH"])
-                child_python_path = os.pathsep.join(
-                    dict.fromkeys(
-                        path for path in python_path_entries if path
-                    )
-                )
+                child_python_path = os.pathsep.join(task_python_paths(registry_entry, project_root,
+                    getattr(context.config, "python_paths", None) or [], os.environ.get("PYTHONPATH")))
 
                 try:
                     from simstack.runner_runtime.launch_claims import inherit_launch_reservation

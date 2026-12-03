@@ -31,9 +31,10 @@ def build_apptainer_command(
     for host_path, dest in environment.mounts:
         bind_args.extend(["--bind", f"{host_path}:{dest}"])
     return [
-        "apptainer", "run",
+        "apptainer", "exec" if environment.python else "run",
         *resource_args,
         *bind_args,
         image,
+        *([environment.python, "-m", "simstack.core.run_node"] if environment.python else []),
         *task_args,
     ]

@@ -73,6 +73,7 @@ async def submit_node(entry):
     try:
         from simstack.runner_runtime.execution_environment import (
             task_project_root,
+            task_python_paths,
             task_resource_config,
             task_environment,
             task_launch_command,
@@ -123,7 +124,7 @@ async def submit_node(entry):
             elif params.signal.partition("@")[0].upper() in {"USR1", "USR2", "SIGUSR1", "SIGUSR2"}:
                 # The scratch handler runs in the batch shell, outside the job steps.
                 params.signal = "B:" + params.signal
-        paths = list(dict.fromkeys([str(base), *map(str, context.config.python_paths)]))
+        paths = task_python_paths(entry, base, context.config.python_paths)
         log_id = "%A_%a" if params.array else "%j"
         params.output = str(workdir / f"{log_id}.out")
         params.error = str(workdir / f"{log_id}.err")
@@ -134,7 +135,7 @@ async def submit_node(entry):
         params.startup_commands.append(
             "export PYTHONPATH="
             + shlex.quote(os.pathsep.join(paths))
-            + ":${PYTHONPATH:-}"
+            + ("" if getattr(entry, "resolved_environment", None) else ":${PYTHONPATH:-}")
         )
         command = task_launch_command(entry, resource, base)
         script = workdir / "slurm_script.sh"

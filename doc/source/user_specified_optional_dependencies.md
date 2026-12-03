@@ -9,24 +9,20 @@ declares a group named `analysis`.
 analysis = ["pandas"]
 ```
 
-In **Profile > Workflow repositories**, review the verified Git commit. SimStack
-offers the groups declared in that commit. Select the groups for Server
-registration and for each Runner resource separately, then publish the version.
-An empty selection installs only the required packages.
+In **Profile > Workflow repositories**, review the verified Git SHA. Choose the
+groups Server needs to discover models and nodes and publish the version.
+Server stores the effective groups on the version and each definition.
+Discovery groups are read-only after publication. A helper-only change still
+gets a new version and a fresh catalogue when you publish its commit.
 
-Server records the choices with the published revision and remembers the last
-successful choices for that repository and branch. A branch without saved choices
-starts with required packages only. Publishing the same commit with the same
-effective choices reuses the version and saves the choices for that branch.
+Set Runner defaults in the published version's package dialog. Each version
+and Runner has its own selection. In Submit, choose the Runner and expand the
+Python package section to see the same defaults. Apply different groups to
+this run or explicitly save them as the new default. Clearing the selection
+installs the required packages only. Either action keeps the repository
+version and its definitions intact.
 
-Automatic updates reuse the tracked branch's last successful choices. If a new
-commit drops a selected group, SimStack blocks publication and keeps the active
-version available. The update error names the group and identifies Server
-registration or the affected Runner resource. Review the new commit and publish
-with the groups it still declares.
-
-Runner prepares the pinned revision using `uv sync --locked` with its saved
-groups. Each runtime uses its revision's package choices, and new preparation
-preserves environments still used by tasks. New API/S3 runtimes take their
-selections from the published revision. The legacy `user_extra_config.toml` file
-is no longer read for these runtimes.
+Each attempt uses its pinned commit and effective groups. Runner prepares
+the environment before executing the job, and Server records the resolved
+environment for result reuse. Rerunning a historical job uses its saved
+settings even after the default changes.

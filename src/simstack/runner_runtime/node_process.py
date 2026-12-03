@@ -114,6 +114,7 @@ async def run_node_as_process(
         task_environment,
         task_launch_command,
         task_project_root,
+        task_python_paths,
     )
 
     assert node.registry_entry is not None
@@ -137,18 +138,8 @@ async def run_node_as_process(
         local_user=getattr(launch_entry, "_execution_local", False))
 
     clean_cmd = sanitized_command(cmd, None)
-    python_path_entries = [project_root]
-    if not context.in_docker:
-        python_path_entries.extend(
-            str(path)
-            for path in (getattr(context.config, "python_paths", None) or [])
-        )
-    inherited_python_path = os.environ.get("PYTHONPATH")
-    if inherited_python_path:
-        python_path_entries.append(inherited_python_path)
-    child_python_path = os.pathsep.join(
-        dict.fromkeys(path for path in python_path_entries if path)
-    )
+    configured = [] if context.in_docker else getattr(context.config, "python_paths", None) or []
+    child_python_path = os.pathsep.join(task_python_paths(launch_entry, project_root, configured, os.environ.get("PYTHONPATH")))
 
     logger.info(
         "Task task_id: %s spawning run_node subprocess: %s",

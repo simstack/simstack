@@ -85,7 +85,7 @@ When historical snapshots share a `FileStack` ID but contain different bytes, ea
 
 Repeating the command skips migrated records. Missing bytes, unknown file schemas, corrupt uploads or concurrent edits stop the migration while retaining the original inline bytes for the affected document. Complete a dry run with zero remaining files and verify representative historical workflows before enabling the new readers; there is no runtime fallback to old inline storage.
 
-Ensure the repository declares its Python version, locked dependencies, recursive Git submodules, and optional groups in `pyproject.toml`. Select those groups independently for Server registration and each Runner when publishing. See [Optional Python packages for workflow repositories](source/user_specified_optional_dependencies.md). After resolving the workflow dependencies, the environment uses the Core version installed with Runner. System binaries, licensed programs, HPC modules and resource startup commands remain machine configuration.
+Ensure the repository declares its Python version, locked dependencies, recursive Git submodules, and optional groups in `pyproject.toml`. Select discovery groups for Server when publishing. Each Runner has a per-version default that Submit can override for one run. See [Optional Python packages for workflow repositories](source/user_specified_optional_dependencies.md). After resolving the workflow dependencies, the environment uses the Core version installed with Runner. System binaries, licensed programs, HPC modules and resource startup commands remain machine configuration.
 
 Every runnable pinned repository declares its SDK contract in `pyproject.toml`:
 
