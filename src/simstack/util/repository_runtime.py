@@ -267,11 +267,13 @@ def resolved_runtime(python: Path) -> dict:
     probe = """
 import hashlib, importlib.metadata, json, platform, sysconfig
 from simstack.runner_runtime.core_build import core_build_identity
-packages = sorted((dist.metadata["Name"].lower(), dist.version) for dist in importlib.metadata.distributions() if dist.metadata.get("Name"))
+packages = sorted([dist.metadata["Name"].lower(), dist.version] for dist in importlib.metadata.distributions() if dist.metadata.get("Name"))
 runtime = {"python": platform.python_implementation() + " " + platform.python_version(),
            "platform": sysconfig.get_platform(), "core_build": core_build_identity()}
-identity = [runtime, sysconfig.get_config_var("SOABI"), packages]
+abi = sysconfig.get_config_var("SOABI") or ""
+identity = [runtime, abi, packages]
 runtime["fingerprint"] = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+runtime.update(abi=abi, distributions=[{"name": name, "version": version} for name, version in packages])
 print(json.dumps(runtime))
 """
     return json.loads(subprocess.check_output([str(python), "-I", "-c", probe],
