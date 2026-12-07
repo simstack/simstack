@@ -26,6 +26,15 @@ class SqueueNotFoundError(SqueueQueryError):
     """squeue is not installed or not on PATH."""
 
 
+class SqueueJobGone(RuntimeError):
+    """squeue answered, and this job id is no longer in the controller.
+
+    Slurm prints ``Invalid job id specified`` and exits non-zero after a job
+    finishes, fails, times out, or is cancelled and leaves ``slurmctld``.
+    That is a completed probe, not a controller failure.
+    """
+
+
 def _squeue_label(job_id: str | None) -> str:
     return f" for job {job_id}" if job_id else ""
 
@@ -35,6 +44,15 @@ def _squeue_stdout_from_result(result, *, job_id: str | None = None) -> str:
     stdout = getattr(result, "stdout", None) or ""
     stderr = (getattr(result, "stderr", None) or "").strip()
     label = _squeue_label(job_id)
+    header = stdout.splitlines()[0].strip() if stdout.splitlines() else ""
+    is_listing = header.upper().startswith("JOBID")
+    probe_text = f"{stderr}\n{stdout}".lower()
+    job_is_gone = "invalid job id" in probe_text or "unrecognized job id" in probe_text
+    if job_id is not None and not is_listing and job_is_gone:
+        detail = stderr or stdout.strip()
+        raise SqueueJobGone(
+            f"squeue{label} has no such job" + (f": {detail}" if detail else "")
+        )
     if returncode != 0:
         stderr_l = stderr.lower()
         if (
@@ -109,13 +127,19 @@ def run_squeue_for_job(job_id: str) -> str:
 def get_job_info(
     job_id: str, task_id: ObjectId, resource: Resource
 ) -> SlurmInfo | None:
-    """Return SlurmInfo while the job is in the queue.
+    """Return SlurmInfo while the job is still listed by squeue.
 
-    Returns None only when squeue succeeded and the job is no longer listed.
-    Raises SqueueQueryError when squeue itself failed (timeout, overload, empty
-    or unexpected output) so callers do not treat a probe failure as completion.
+    Returns None when the job has left the queue. Slurm reports that either as
+    a header with no job line, or as ``Invalid job id specified`` once the job
+    has left the controller after a timeout, failure, cancellation, or exit.
+    Raises SqueueQueryError when squeue itself failed (timeout, controller
+    down, empty or unexpected output) so callers do not treat a probe failure
+    as the job ending.
     """
-    stdout = run_squeue_for_job(job_id)
+    try:
+        stdout = run_squeue_for_job(job_id)
+    except SqueueJobGone:
+        return None
     job_lines = _squeue_job_lines(stdout, job_id=job_id)
     if not job_lines:
         return None

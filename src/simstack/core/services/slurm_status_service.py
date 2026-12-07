@@ -17,6 +17,43 @@ from simstack.core.services.base_service import BaseService
 
 logger = logging.getLogger("NodeRunner")
 
+# Statuses that still belong to a live Slurm submission. A job that leaves the
+# queue in one of these states ended without the node recording completion.
+_OPEN_SLURM_STATUSES = (
+    TaskStatus.RUNNING,
+    TaskStatus.SLURM_QUEUED,
+    TaskStatus.SLURM_RUNNING,
+)
+
+# squeue state codes that mean the allocation is already over. Short codes are
+# the default ST column; long names appear when the site format uses %T.
+# COMPLETED is included because the batch script exits 0 from the pre-timeout
+# SIGUSR1 handler, so a wall-time wind-down is not always state TIMEOUT.
+_TERMINAL_SQUEUE_CODES = {
+    "TO": TaskStatus.TIME_OUT,
+    "TIMEOUT": TaskStatus.TIME_OUT,
+    "DL": TaskStatus.TIME_OUT,
+    "DEADLINE": TaskStatus.TIME_OUT,
+    "CD": TaskStatus.TIME_OUT,
+    "COMPLETED": TaskStatus.TIME_OUT,
+    "BF": TaskStatus.FAILED,
+    "BOOT_FAIL": TaskStatus.FAILED,
+    "CA": TaskStatus.FAILED,
+    "CANCELLED": TaskStatus.FAILED,
+    "F": TaskStatus.FAILED,
+    "FAILED": TaskStatus.FAILED,
+    "NF": TaskStatus.FAILED,
+    "NODE_FAIL": TaskStatus.FAILED,
+    "OOM": TaskStatus.FAILED,
+    "OUT_OF_MEMORY": TaskStatus.FAILED,
+    "PR": TaskStatus.FAILED,
+    "PREEMPTED": TaskStatus.FAILED,
+    "RV": TaskStatus.FAILED,
+    "REVOKED": TaskStatus.FAILED,
+    "SE": TaskStatus.FAILED,
+    "SPECIAL_EXIT": TaskStatus.FAILED,
+}
+
 
 async def resource_uses_slurm_queue(resource: Resource) -> bool:
     resource_def = await context.db.find_one(
@@ -27,6 +64,14 @@ async def resource_uses_slurm_queue(resource: Resource) -> bool:
 
 
 class SlurmStatusService(BaseService):
+    """Poll ``squeue`` for this resource and close tasks whose Slurm jobs ended.
+
+    A missing ``squeue`` binary or a failed probe (controller down, command
+    timeout, unexpected output) leaves the task unchanged. A job that is no
+    longer listed, or that is listed in a terminal state, is recorded as
+    ``timeout`` or ``failed`` while the task is still running or queued.
+    """
+
     def __init__(self, resource: Resource, interval: int) -> None:
         super().__init__("SlurmStatus", resource, interval)
         self._resource_name = str(resource)
@@ -48,9 +93,17 @@ class SlurmStatusService(BaseService):
                 (NodeRegistry.status == TaskStatus.SLURM_QUEUED)
                 & (NodeRegistry.parameters.resource == self._resource),
             )
+            slurm_running_tasks = await context.db.find(
+                NodeRegistry,
+                (NodeRegistry.status == TaskStatus.SLURM_RUNNING)
+                & (NodeRegistry.parameters.resource == self._resource),
+            )
             # logger.info(f"Checking Slurm status for {len(running_tasks)} running jobs on resource {self._resource}")
 
-            for task in list(running_tasks) + list(queued_tasks):
+            watched = (
+                list(running_tasks) + list(queued_tasks) + list(slurm_running_tasks)
+            )
+            for task in watched:
                 if task.job_id is None:
                     continue
                 try:
@@ -71,7 +124,12 @@ class SlurmStatusService(BaseService):
                 slurm_entry = await context.db.find_one(
                     SlurmInfo, SlurmInfo.job_id == task.job_id
                 )
-                if slurm_info:
+                ended_status = (
+                    _TERMINAL_SQUEUE_CODES.get(slurm_info.code)
+                    if slurm_info is not None
+                    else None
+                )
+                if slurm_info is not None and ended_status is None:
                     if slurm_entry:
                         slurm_entry.code = slurm_info.code
                         slurm_entry.time = slurm_info.time
@@ -80,15 +138,47 @@ class SlurmStatusService(BaseService):
                     else:
                         await context.db.save(slurm_info)
                     continue
-                check_job = await context.db.find_one(
-                    NodeRegistry, NodeRegistry.id == task.id
-                )
                 if slurm_entry:
                     await context.db.delete(slurm_entry)
-                if check_job.status == TaskStatus.RUNNING:
-                    task.job_id = None
-                    task.status = TaskStatus.TIME_OUT
-                    await context.db.save(task)
+                if slurm_info is None:
+                    ended_status = TaskStatus.TIME_OUT
+                    error = f"SLURM job {task.job_id} is no longer in the queue"
+                elif ended_status is None:
+                    raise ValueError(
+                        f"SLURM job {task.job_id} is still listed with state "
+                        f"{slurm_info.code}, which is not a terminal state"
+                    )
+                else:
+                    error = (
+                        f"SLURM job {task.job_id} ended with state "
+                        f"{slurm_info.code} while the task was {task.status.value}"
+                    )
+                collection = context.db.get_collection(NodeRegistry)
+                updated = await collection.find_one_and_update(
+                    {
+                        "_id": task.id,
+                        "status": {
+                            "$in": [status.value for status in _OPEN_SLURM_STATUSES]
+                        },
+                    },
+                    {
+                        "$set": {
+                            "status": ended_status.value,
+                            "job_id": None,
+                            "error": error,
+                        }
+                    },
+                )
+                if updated is None:
+                    logger.info(
+                        "task_id: %s status changed before SLURM end state %s "
+                        "could be recorded (%s)",
+                        task.id,
+                        ended_status.value,
+                        error,
+                    )
+                    continue
+                logger.error("task_id: %s %s", task.id, error)
 
         except SqueueNotFoundError:
             return
