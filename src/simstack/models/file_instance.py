@@ -10,6 +10,7 @@ from typing import Any, Optional, Union
 from odmantic import EmbeddedModel, Field, ObjectId
 from pydantic import model_validator
 
+from simstack.core.task_id import get_task_id
 from simstack.models import simstack_model
 from simstack.models.parameters import Resource
 from simstack.util.file_transfer_client import transfer_resource_name
@@ -101,12 +102,23 @@ class FileInstance(EmbeddedModel):
             or `Path`.
         :param make_copy: Indicates whether a secure local copy of the file should
             be made within the application's working directory. Defaults to True.
+        :param tasks_id: Task id to mark log lines with. When empty, the id of
+            the task currently running in this process is used. Error lines are
+            written as ``task_id: <id> ...`` so the database logger can file
+            them on that task.
         :return: A `FileInstance` object initialized with file details.
         :rtype: FileInstance
         :raises ValueError: If there are issues during the creation of the
             `FileInstance` from the specified local file.
         """
         source_path = path if isinstance(path, Path) else Path(path)
+
+        active_task_id = tasks_id
+        if not active_task_id:
+            current_task_id = get_task_id()
+            if current_task_id is not None:
+                active_task_id = str(current_task_id)
+        task_prefix = f"task_id: {active_task_id} " if active_task_id else ""
 
         # Prepare the content field if in_memory is True
         resolved_path = Path(path).resolve()
@@ -115,37 +127,42 @@ class FileInstance(EmbeddedModel):
 
         workdir = context.config.workdir
         resolved_workdir = Path(workdir).resolve()
-        if tasks_id == "":
-            logger.debug(f"workdir is {resolved_workdir} path is {resolved_path}")
-        else:
-            logger.debug(
-                f"task_id: {tasks_id} workdir is {resolved_workdir} path is {resolved_path}"
-            )
+        logger.debug(
+            f"{task_prefix}workdir is {resolved_workdir} path is {resolved_path}"
+        )
         try:
             relative_path = resolved_path.relative_to(resolved_workdir)
         except ValueError:
-            if tasks_id == "":
-                logger.error(
-                    f"Path {resolved_path} is not under workdir {resolved_workdir}"
-                )
-            else:
-                logger.error(
-                    f"Path {resolved_path} is not under workdir {resolved_workdir} for task_id: {tasks_id}"
-                )
+            logger.error(
+                f"{task_prefix}Path {resolved_path} is not under workdir {resolved_workdir}"
+            )
             import getpass
 
             username = getpass.getuser()
             relative_path = Path(username) / str(file_stack_id)
             absolute_dir = Path(context.config.workdir) / relative_path
-            absolute_dir.mkdir(parents=True, exist_ok=True)
-            shutil.copy(source_path, absolute_dir)
+            try:
+                absolute_dir.mkdir(parents=True, exist_ok=True)
+                shutil.copy(source_path, absolute_dir)
+            except Exception as exc:
+                logger.error(
+                    f"{task_prefix}Failed to copy {source_path} into {absolute_dir}: {exc}"
+                )
+                raise
             relative_path = relative_path / source_path.name
+
+        try:
+            size_bytes = source_path.stat().st_size if source_path.exists() else None
+            checksum_sha256 = hash_file(source_path) if source_path.exists() else None
+        except Exception as exc:
+            logger.error(f"{task_prefix}Failed to read {source_path}: {exc}")
+            raise
 
         file_instance = FileInstance(
             path=str(relative_path),
             resource=Resource(value=transfer_resource_name(context.config.resource)),
             created_at=datetime.now(),
-            size_bytes=source_path.stat().st_size if source_path.exists() else None,
-            checksum_sha256=hash_file(source_path) if source_path.exists() else None,
+            size_bytes=size_bytes,
+            checksum_sha256=checksum_sha256,
         )
         return file_instance
