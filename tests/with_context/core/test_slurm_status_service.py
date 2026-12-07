@@ -39,10 +39,14 @@ async def _upsert_resource_definition(resource_str: str, queue: str) -> Resource
     return Resource(value=resource_str)
 
 
-def _running_task(resource: str = "self", job_id: str = "12345") -> NodeRegistry:
+def _running_task(
+    resource: str = "self",
+    job_id: str = "12345",
+    status: TaskStatus = TaskStatus.RUNNING,
+) -> NodeRegistry:
     return NodeRegistry(
         name="hyperpolarizibility",
-        status=TaskStatus.RUNNING,
+        status=status,
         function_hash="function-hash",
         arg_hash="arg-hash",
         func_mapping="hyperpolarizibility.workflows.hyperpolarizibility",
@@ -167,6 +171,150 @@ async def test_successful_empty_queue_marks_running_job_timeout(
     saved = await context.db.find_one(NodeRegistry, NodeRegistry.id == task.id)
     assert saved.status == TaskStatus.TIME_OUT
     assert saved.job_id is None
+    assert saved.error == "SLURM job 12345 is no longer in the queue"
+
+
+@pytest.mark.asyncio
+async def test_invalid_job_id_marks_running_job_timeout(
+    initialized_context, monkeypatch
+):
+    resource = await _upsert_resource_definition("self", "slurm-queue")
+    task = await context.db.save(_running_task())
+    monkeypatch.setattr(
+        "simstack.core.services.slurm_status_service.clean_slurm_info",
+        AsyncMock(),
+    )
+
+    def finished_job(*args, **kwargs):
+        return SimpleNamespace(
+            returncode=1,
+            stdout="",
+            stderr="squeue: error: Invalid job id specified",
+        )
+
+    monkeypatch.setattr("simstack.util.runner_utils.subprocess.run", finished_job)
+
+    await SlurmStatusService(resource, interval=60).execute()
+
+    saved = await context.db.find_one(NodeRegistry, NodeRegistry.id == task.id)
+    assert saved.status == TaskStatus.TIME_OUT
+    assert saved.job_id is None
+    assert saved.error == "SLURM job 12345 is no longer in the queue"
+
+
+@pytest.mark.asyncio
+async def test_queued_job_is_marked_timeout_when_it_leaves_the_queue(
+    initialized_context, monkeypatch
+):
+    resource = await _upsert_resource_definition("self", "slurm-queue")
+    task = await context.db.save(_running_task(status=TaskStatus.SLURM_QUEUED))
+    monkeypatch.setattr(
+        "simstack.core.services.slurm_status_service.clean_slurm_info",
+        AsyncMock(),
+    )
+    monkeypatch.setattr(
+        "simstack.core.services.slurm_status_service.get_job_info",
+        lambda *args, **kwargs: None,
+    )
+
+    await SlurmStatusService(resource, interval=60).execute()
+
+    saved = await context.db.find_one(NodeRegistry, NodeRegistry.id == task.id)
+    assert saved.status == TaskStatus.TIME_OUT
+    assert saved.job_id is None
+    assert saved.error == "SLURM job 12345 is no longer in the queue"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        ("TO", TaskStatus.TIME_OUT),
+        ("F", TaskStatus.FAILED),
+        ("OOM", TaskStatus.FAILED),
+        ("CA", TaskStatus.FAILED),
+        ("NF", TaskStatus.FAILED),
+    ],
+)
+async def test_listed_terminal_state_closes_running_job(
+    initialized_context, monkeypatch, code, expected
+):
+    resource = await _upsert_resource_definition("self", "slurm-queue")
+    task = await context.db.save(_running_task())
+    slurm_info = SlurmInfo(
+        node_registry=task.id,
+        resource=resource,
+        job_id="12345",
+        updated=datetime.now(),
+        name="hyperpol",
+        user="user",
+        code=code,
+        time="1:23",
+        nodes=["node01"],
+    )
+    monkeypatch.setattr(
+        "simstack.core.services.slurm_status_service.clean_slurm_info",
+        AsyncMock(),
+    )
+    monkeypatch.setattr(
+        "simstack.core.services.slurm_status_service.get_job_info",
+        lambda *args, **kwargs: slurm_info,
+    )
+
+    await SlurmStatusService(resource, interval=60).execute()
+
+    saved = await context.db.find_one(NodeRegistry, NodeRegistry.id == task.id)
+    assert saved.status == expected
+    assert saved.job_id is None
+    assert saved.error == (
+        f"SLURM job 12345 ended with state {code} while the task was running"
+    )
+
+
+@pytest.mark.asyncio
+async def test_completed_task_is_not_overwritten_when_the_job_has_left(
+    initialized_context, monkeypatch
+):
+    import asyncio
+
+    import nest_asyncio
+
+    resource = await _upsert_resource_definition("self", "slurm-queue")
+    task = await context.db.save(_running_task())
+    collection = context.db.get_collection(NodeRegistry)
+    monkeypatch.setattr(
+        "simstack.core.services.slurm_status_service.clean_slurm_info",
+        AsyncMock(),
+    )
+
+    def complete_then_report_gone(job_id, task_id, query_resource):
+        nest_asyncio.apply()
+
+        async def mark_completed() -> None:
+            await collection.update_one(
+                {"_id": task.id},
+                {
+                    "$set": {
+                        "status": TaskStatus.COMPLETED.value,
+                        "error": "finished",
+                    }
+                },
+            )
+
+        asyncio.get_event_loop().run_until_complete(mark_completed())
+        return None
+
+    monkeypatch.setattr(
+        "simstack.core.services.slurm_status_service.get_job_info",
+        complete_then_report_gone,
+    )
+
+    await SlurmStatusService(resource, interval=60).execute()
+
+    saved = await context.db.find_one(NodeRegistry, NodeRegistry.id == task.id)
+    assert saved.status == TaskStatus.COMPLETED
+    assert saved.job_id == "12345"
+    assert saved.error == "finished"
 
 
 @pytest.mark.asyncio

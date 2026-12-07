@@ -298,6 +298,24 @@ The :class:`simstack.models.parameters.Parameters` can specify
 The slurm parameters are specified in Parameters has an attribute
 ``slurm_parameters`` of type: :class:`simstack.models.parameters.SlurmParameters`.
 
+When a Slurm job ends
+~~~~~~~~~~~~~~~~~~~~~
+
+The runner on the resource that submitted the job polls ``squeue``. Pending and
+running jobs stay ``slurm_queued`` or ``running``. When the job leaves the
+queue, or ``squeue`` still lists it in a terminal state, the runner closes the
+task:
+
+* wall time, deadline, or a batch script that exited while the task was still
+  open (including the pre-timeout ``SIGUSR1`` handler) becomes ``timeout``
+* failure, cancellation, out of memory, and node failure become ``failed``
+
+The Slurm job id and the reason are stored on the task error. A failed
+``squeue`` probe — the command is missing, the controller is unreachable, or
+the command times out — does not change the task. After the job has left
+``slurmctld``, ``squeue -j`` reports ``Invalid job id specified``; that is
+treated as the job ending, not as a failed probe.
+
 When specifying parameters in the @node decoration, the developer should
 specify sensible default parameters for node execution. These can be overwritten
 on-the-fly when calling the node:
