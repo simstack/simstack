@@ -193,6 +193,7 @@ class FileStack(Model):
                 path=path,
                 file_stack_id=file_stack.id,
                 make_copy=not secure_source and not in_memory,
+                tasks_id=task_id,
             )
             file_stack.locations.append(location)
 

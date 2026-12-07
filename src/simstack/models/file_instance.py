@@ -124,14 +124,6 @@ class FileInstance(EmbeddedModel):
         try:
             relative_path = resolved_path.relative_to(resolved_workdir)
         except ValueError:
-            if tasks_id == "":
-                logger.error(
-                    f"Path {resolved_path} is not under workdir {resolved_workdir}"
-                )
-            else:
-                logger.error(
-                    f"Path {resolved_path} is not under workdir {resolved_workdir} for task_id: {tasks_id}"
-                )
             import getpass
 
             username = getpass.getuser()
@@ -139,6 +131,13 @@ class FileInstance(EmbeddedModel):
             absolute_dir = Path(context.config.workdir) / relative_path
             absolute_dir.mkdir(parents=True, exist_ok=True)
             shutil.copy(source_path, absolute_dir)
+            relative_path = relative_path / source_path.name
+            if tasks_id == "":
+                logger.debug(f"Copied {resolved_path} into workdir as {relative_path}")
+            else:
+                logger.debug(
+                    f"task_id: {tasks_id} copied {resolved_path} into workdir as {relative_path}"
+                )
 
         file_instance = FileInstance(
             path=str(relative_path),
