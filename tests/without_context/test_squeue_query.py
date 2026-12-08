@@ -43,6 +43,21 @@ def test_get_job_info_returns_none_when_job_left_the_queue(monkeypatch):
     assert get_job_info("12345", ObjectId(), Resource(value="self")) is None
 
 
+@pytest.mark.parametrize(
+    ("stdout", "stderr"),
+    [
+        ("", "squeue: error: Invalid job id specified"),
+        ("slurm_load_jobs error: Invalid job id specified\n", ""),
+        ("", "squeue: error: Unrecognized job id specified"),
+    ],
+)
+def test_get_job_info_returns_none_when_finished_job_is_rejected(
+    monkeypatch, stdout, stderr
+):
+    _patch_squeue(monkeypatch, _completed(stdout, returncode=1, stderr=stderr))
+    assert get_job_info("12345", ObjectId(), Resource(value="self")) is None
+
+
 def test_get_job_info_raises_when_squeue_times_out(monkeypatch):
     def raise_timeout(*args, **kwargs):
         raise subprocess.TimeoutExpired(cmd="squeue -j 12345", timeout=30)
