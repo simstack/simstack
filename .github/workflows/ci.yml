@@ -41,7 +41,7 @@ jobs:
             label: Windows native process lifecycle
             tests: simstack/tests/with_context/core/test_node_execution_service.py
     env:
-      SIMSTACK_SERVER_TEST_REF: ${{ vars.SIMSTACK_SERVER_TEST_REF || '48ab3f01ae0eb17b30f59bb987aba28a6d8f536e' }}
+      SIMSTACK_SERVER_TEST_REF: ${{ vars.SIMSTACK_SERVER_TEST_REF || 'ec2ea8440b5f7a6c597d647b2d91734b879db5c6' }}
       SECRET_KEY: ci-only-domain-tests
       WORKDIR: ${{ github.workspace }}/test-workdir
     steps:
