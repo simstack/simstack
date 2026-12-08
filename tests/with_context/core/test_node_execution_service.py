@@ -749,13 +749,24 @@ async def test_same_parent_waiter_cancellation_keeps_other_consumer(server_stora
         return process
     monkeypatch.setattr(node_process, "_spawn_child", child_process)
     first.run_node_as_process = lambda: _NATIVE_PROCESS_LAUNCH(first)
+    waiter_ready = asyncio.Event()
+    waiter_operation = None
+    wait_for_remote_completion = second._wait_for_remote_completion
+
+    async def signal_waiter_ready():
+        nonlocal waiter_operation
+        waiter_operation = asyncio.current_task()
+        waiter_ready.set()
+        return await wait_for_remote_completion()
+
+    monkeypatch.setattr(second, "_wait_for_remote_completion", signal_waiter_ready)
     previous_operations = set(_consumer_operations)
     initial = asyncio.create_task(first.run_somewhere())
     waiting = None
     try:
         await asyncio.wait_for(started.wait(), 3)
         waiting = asyncio.create_task(second.run_somewhere())
-        await asyncio.sleep(.05)
+        await asyncio.wait_for(waiter_ready.wait(), 3)
         own_operations = set(_consumer_operations) - previous_operations
         initial.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -764,28 +775,46 @@ async def test_same_parent_waiter_cancellation_keeps_other_consumer(server_stora
         assert (await context.server.tasks.get_task(first.id)).status == TaskStatus.RUNNING
         if cancel_remaining:
             if ack_reply_lost:
-                original_ack = context.server.tasks.termination_confirmed
+                from simstack.core.services import fail_children
+                from simstack.runner_runtime import pending_cancellations
+
+                # Start with a waiter that cannot see the handle. Journal replay
+                # still has to resolve the actual owner and stop its process.
+                find_owned_process = fail_children.owned_local_process
+
+                def waiter_handle(entry):
+                    if entry.id == first.id and asyncio.current_task() is waiter_operation:
+                        return None
+                    return find_owned_process(entry)
+
+                monkeypatch.setattr(fail_children, "owned_local_process", waiter_handle)
+                retained = []
+                monkeypatch.setattr(pending_cancellations, "retry_cancellation", lambda _, path: retained.append(path))
+                owner_tasks = processes[0]._simstack_execution_server.tasks
+                original_ack = owner_tasks.termination_confirmed
                 lost = False
+
                 async def acknowledge(entry, reason):
                     nonlocal lost
                     result = await original_ack(entry, reason)
-                    if not lost:
+                    if entry.id == first.id and asyncio.current_task() is waiter_operation and not lost:
                         lost = True
                         raise RunnerAPIError("physical stop ACK reply lost", status_code=503)
                     return result
-                monkeypatch.setattr(context.server.tasks, "termination_confirmed", acknowledge)
+
+                monkeypatch.setattr(owner_tasks, "termination_confirmed", acknowledge)
             waiting.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await asyncio.wait_for(waiting, 3)
             assert (await context.server.tasks.get_task(first.id)).status == TaskStatus.FAILED
             if ack_reply_lost:
-                from simstack.runner_runtime.launch_claims import _directory
-                paths = list((_directory(context.server.requests.server_url) / "cancellations").glob("*.json"))
-                assert paths and processes[0].returncode is not None
-                # Parent success drains the retained exact stop proof even
-                # after the physical owner's wait scope has already exited.
+                assert lost and len(retained) == 1
+                path, = retained
+                assert path.is_file() and processes[0].returncode is not None
+                # With background retry held, parent success must drain the
+                # retained proof even after the physical owner's wait exited.
                 await context.server.tasks.complete_attempt(parent, return_kind="bool")
-                assert all(not path.exists() for path in paths)
+                assert not path.exists()
         else:
             await context.server.tasks.complete_attempt(first.registry_entry, return_kind="bool")
             release.touch()
