@@ -133,9 +133,6 @@ class FileInstance(EmbeddedModel):
         try:
             relative_path = resolved_path.relative_to(resolved_workdir)
         except ValueError:
-            logger.error(
-                f"{task_prefix}Path {resolved_path} is not under workdir {resolved_workdir}"
-            )
             import getpass
 
             username = getpass.getuser()
@@ -149,6 +146,11 @@ class FileInstance(EmbeddedModel):
                     f"{task_prefix}Failed to copy {source_path} into {absolute_dir}: {exc}"
                 )
                 raise
+
+            relative_path = relative_path / source_path.name
+            logger.debug(
+                f"{task_prefix}Copied {resolved_path} into workdir as {relative_path}"
+            )
 
         try:
             size_bytes = source_path.stat().st_size if source_path.exists() else None

@@ -191,11 +191,15 @@ def _outside_workdir_error_messages(caplog):
 
 
 def test_from_local_file_error_uses_running_task_id(test_file, setup_test_env, caplog):
-    """Errors outside the workdir are filed on the task that is running."""
+    """A read failure is filed on the task that is running."""
     task_id = ObjectId()
     set_task_id(task_id)
     try:
-        with caplog.at_level(logging.ERROR, logger="file_instance"):
+        with (
+            patch("simstack.models.file_instance.hash_file", side_effect=PermissionError),
+            caplog.at_level(logging.ERROR, logger="file_instance"),
+            pytest.raises(PermissionError),
+        ):
             FileInstance.from_local_file(
                 path=test_file, file_stack_id=ObjectId(), make_copy=True
             )
@@ -203,36 +207,42 @@ def test_from_local_file_error_uses_running_task_id(test_file, setup_test_env, c
         clear_task_id()
 
     messages = _outside_workdir_error_messages(caplog)
-    assert messages
+    assert any("Failed to read" in message for message in messages)
     assert all(extract_task_id(message) == str(task_id) for message in messages)
 
 
-def test_from_local_file_error_uses_explicit_task_id(test_file, setup_test_env, caplog):
+def test_from_local_file_error_uses_explicit_task_id(tmp_path, setup_test_env, caplog):
     """An explicit tasks_id marks the error even when no task is running."""
     clear_task_id()
-    with caplog.at_level(logging.ERROR, logger="file_instance"):
+    with (
+        caplog.at_level(logging.ERROR, logger="file_instance"),
+        pytest.raises(FileNotFoundError),
+    ):
         FileInstance.from_local_file(
-            path=test_file,
+            path=tmp_path / "missing.txt",
             file_stack_id=ObjectId(),
             make_copy=True,
             tasks_id="explicit-task-1",
         )
 
     messages = _outside_workdir_error_messages(caplog)
-    assert messages
+    assert any("Failed to copy" in message for message in messages)
     assert all(extract_task_id(message) == "explicit-task-1" for message in messages)
 
 
-def test_from_local_file_error_without_task_id(test_file, setup_test_env, caplog):
+def test_from_local_file_error_without_task_id(tmp_path, setup_test_env, caplog):
     """Outside a task, the error is logged and left unassigned."""
     clear_task_id()
-    with caplog.at_level(logging.ERROR, logger="file_instance"):
+    with (
+        caplog.at_level(logging.ERROR, logger="file_instance"),
+        pytest.raises(FileNotFoundError),
+    ):
         FileInstance.from_local_file(
-            path=test_file, file_stack_id=ObjectId(), make_copy=True
+            path=tmp_path / "missing.txt", file_stack_id=ObjectId(), make_copy=True
         )
 
     messages = _outside_workdir_error_messages(caplog)
-    assert messages
+    assert any("Failed to copy" in message for message in messages)
     assert all(extract_task_id(message) is None for message in messages)
 
 
