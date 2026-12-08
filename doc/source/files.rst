@@ -31,6 +31,12 @@ To create a ``FileStack`` from a string:
 
    file_stack = FileStack.from_string("Hello SimStack!", "hello.txt")
 
+Error logs from ``FileInstance.from_local_file`` are marked ``task_id: <id>``.
+The id is the ``tasks_id`` argument when the caller passes one, otherwise the
+task currently running in this process. The database logger files those lines
+on that task, so they show up in the task log. A call made outside a task is
+logged without a task id.
+
 To retrieve the file in a node:
 
 .. code-block:: python
