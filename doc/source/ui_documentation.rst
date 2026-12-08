@@ -95,9 +95,11 @@ Model Inspector
 Open **Models** to search by model name, full Python mapping, fields or node
 usage. Filters help find models used by nodes or models with JSON or UI
 schemas. A model appears once for its full Python path in each repository's
-active catalogue. **Details → Version history** lists published definitions
-for the same model, with the version number and full Git SHA. Historical
-versions stay available for saved runs without adding rows to the active catalogue.
+active catalogue. The catalogue opens with **Repository models** when
+available. Choose **Built-in models** or **All models** to change the source.
+Select the version and count in a model row to open **Version history**.
+The history lists published definitions for the same model with the version
+number and full Git SHA. Historical definitions stay available for saved runs.
 
 Resources and Runner access
 ---------------------------
@@ -137,10 +139,11 @@ same Runner.
 
 Use a known node from the suggested paths or type your own pattern with
 ``*``. More specific patterns take precedence, so ``master.*.gaussian``
-matches ahead of ``*.gaussian``. **Manage status** enables or disables
-existing rules. In **Submit → Launch**, the workflow's call tree and rule
-table show which rules apply to the selected workflow. See
-:doc:`resource_config` for program-level configuration.
+matches ahead of ``*.gaussian``. Use the switch in each row to enable or
+disable that rule. The change is saved immediately. Filter the list with
+**All**, **Enabled** or **Disabled**. In **Submit → Launch**, the
+workflow's call tree and rule table show which rules apply to the selected
+workflow. See :doc:`resource_config` for program-level configuration.
 
 Health Dashboard
 ----------------
