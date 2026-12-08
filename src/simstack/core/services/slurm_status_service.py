@@ -157,6 +157,7 @@ class SlurmStatusService(BaseService):
                 updated = await collection.find_one_and_update(
                     {
                         "_id": task.id,
+                        "job_id": task.job_id,
                         "status": {
                             "$in": [status.value for status in _OPEN_SLURM_STATUSES]
                         },
@@ -171,7 +172,7 @@ class SlurmStatusService(BaseService):
                 )
                 if updated is None:
                     logger.info(
-                        "task_id: %s status changed before SLURM end state %s "
+                        "task_id: %s status or job id changed before SLURM end state %s "
                         "could be recorded (%s)",
                         task.id,
                         ended_status.value,

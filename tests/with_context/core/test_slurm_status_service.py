@@ -318,6 +318,39 @@ async def test_completed_task_is_not_overwritten_when_the_job_has_left(
 
 
 @pytest.mark.asyncio
+async def test_replacement_job_is_not_overwritten_when_the_previous_job_has_left(
+    initialized_context, monkeypatch
+):
+    resource = await _upsert_resource_definition("self", "slurm-queue")
+    task = await context.db.save(_running_task(job_id="12345"))
+    collection = context.db.get_collection(NodeRegistry)
+    original_find_one = context.db.find_one
+
+    async def find_one_after_replacement_starts(model, *args, **kwargs):
+        if model is SlurmInfo:
+            await collection.update_one(
+                {"_id": task.id}, {"$set": {"job_id": "67890"}}
+            )
+        return await original_find_one(model, *args, **kwargs)
+
+    monkeypatch.setattr(
+        "simstack.core.services.slurm_status_service.clean_slurm_info", AsyncMock()
+    )
+    monkeypatch.setattr(
+        "simstack.core.services.slurm_status_service.get_job_info",
+        lambda *args: None,
+    )
+    monkeypatch.setattr(context.db, "find_one", find_one_after_replacement_starts)
+
+    await SlurmStatusService(resource, interval=60).execute()
+
+    saved = await context.db.find_one(NodeRegistry, NodeRegistry.id == task.id)
+    assert saved.status == TaskStatus.RUNNING
+    assert saved.job_id == "67890"
+    assert saved.error is None
+
+
+@pytest.mark.asyncio
 async def test_successful_squeue_keeps_running_job_and_stores_info(
     initialized_context, monkeypatch
 ):
