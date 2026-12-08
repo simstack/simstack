@@ -1,39 +1,9 @@
-# Mock context for Sphinx autodoc
-import sys
-from unittest.mock import Mock
-import types
-
-# Create a mock context that always returns True for initialized
-class MockContext:
-    def __init__(self):
-        self._initialized = True
-
-    @property
-    def initialized(self):
-        return True
-
-    async def initialize(self):
-        pass
-
-# Apply the mock before any problematic imports
-mock_context = MockContext()
-
-# Use a real module object (ModuleType) instead of Mock() to satisfy autodoc expectations
-_context_mod = types.ModuleType("simstack.core.context")
-_context_mod.context = mock_context
-sys.modules["simstack.core.context"] = _context_mod
-
 import os
 import sys
 from datetime import datetime, timezone
-sys.path.insert(0, os.path.abspath('../..'))
-sys.path.insert(0, os.path.abspath('../../src'))
+from pathlib import Path
 
-# Mock imports that are optional / not available in the docs env
-autodoc_mock_imports = [
-    "motor",
-    "sqlmodel",
-]
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 project = 'SimStack II'
 copyright = f'{datetime.now(timezone.utc).year}, Wolfgang Wenzel'

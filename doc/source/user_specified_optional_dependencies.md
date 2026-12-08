@@ -9,7 +9,7 @@ declares a group named `analysis`.
 analysis = ["pandas"]
 ```
 
-In **Profile > Workflow repositories**, review the verified Git SHA. Choose the
+In **Workflow repos**, review the verified Git SHA. Choose the
 groups Server needs to discover models and nodes and publish the version.
 Server stores the effective groups on the version and each definition.
 Discovery groups are read-only after publication. A helper-only change still
@@ -17,8 +17,9 @@ gets a new version and a fresh catalogue when you publish its commit.
 
 Set Runner defaults in the published version's package dialog. Each version
 and Runner has its own selection. In Submit, choose the Runner and expand the
-Python package section to see the same defaults. Apply different groups to
-this run or explicitly save them as the new default. Clearing the selection
+Python packages section to see the same defaults. Your selection goes with
+the job when you launch it. Select **Save as Runner default** to persist the
+selection for that version and Runner. Clearing the selection
 installs the required packages only. Either action keeps the repository
 version and its definitions intact.
 

@@ -3,98 +3,77 @@
 Database Migrations
 ===================
 
-Use a migration when stored MongoDB data must change: model updates, field
-backfills, key renames, embedded-model rewrites, index changes, or one-off data
-repairs.
+Database migrations are maintenance tasks for SimStack Server operators.
+Use them for stored MongoDB changes such as field backfills, key renames,
+embedded-model rewrites and index updates. Runner and workflow code use the
+API. Keep the migration connection on the operator host.
 
-Add One
--------
+Migration scope
+---------------
 
-1. Define the target state first: model code, collection shape, and recovery
-   flow.
-2. Add workspace migrations under ``server/migrations/`` and central
-   ``simstack`` database migrations under ``server/migrations/application/``.
-   Name files ``YYYYMMDDHHMMSS_short_name.py``.
-3. Set ``name`` to the file stem and ``dependencies`` to the latest migration
-   in the selected directory.
-4. Take a backup before running the migration on any real database.
-5. Check ``CONNECTION_STRING`` before running:
+Run ``server.migrations.run_workspace_migrations`` from a Server checkout or
+the Server migration container. The tool reads ``CONNECTION_STRING`` from the
+environment or the current directory's ``.env``. It checks that this connection
+has the MongoDB ``root`` role on the ``admin`` database. A connection without
+that role skips migration even when the command exits successfully. Verify
+the selected database and migration state in the command output.
 
-   - The current runner requires a MongoDB user with ``admin.root``.
-   - This applies to ``--scope ALL``, ``--scope DATABASES``, and
-     ``--scope SERVER``.
+.. list-table::
+   :header-rows: 1
 
-6. Decide rollout before writing code:
+   * - Scope
+     - Target
+   * - ``DATABASES``
+     - One or more existing workspace databases named in ``--databases``.
+   * - ``ALL``
+     - Every non-reserved workspace database, excluding the central
+       ``simstack`` database and MongoDB system databases.
+   * - ``SERVER``
+     - The central ``simstack`` database only.
 
-   - **If old runners or old server code cannot read the new schema, stop
-     runners and stop writes until the migration is finished.**
-   - If a mixed schema must be tolerated for a short rollout window, ship
-     compatibility code first, run the migration second, remove compatibility
-     code last.
+Start with a test workspace. Review its migration state, apply pending
+workspace migrations, and verify data using the API afterward.
 
-7. Define recovery before merge:
+.. code-block:: bash
 
-   - Prefer a real ``downgrade``.
-   - If downgrade would drop data or cannot fully restore the old state,
-     document a forward-only recovery flow:
-     backup, stop writers, rerun or restore.
+   uv run python -m server.migrations.run_workspace_migrations \
+     --scope DATABASES --databases my_test_user_db show
 
-8. Keep the migration strict:
+   uv run python -m server.migrations.run_workspace_migrations \
+     --scope DATABASES --databases my_test_user_db migrate
 
-   - Touch only the affected collections and fields.
-   - Fail fast on unsupported data.
-   - Log migration-specific counts or checkpoints. The runner already logs the
-     target database.
-   - If the migration is started again after a partial failure, it must not
-     duplicate or corrupt already migrated data.
+After testing, select the intended scope explicitly. The optional Server
+``db_migrations.yml`` Compose service defaults to ``--scope ALL migrate``.
+Building it requires a reviewed Core wheel directory and its build identity,
+supplied by ``SIMSTACK_CORE_WHEEL_DIR`` and ``SIMSTACK_CORE_BUILD``. To inspect
+or migrate only the central database, set the scope to ``SERVER``:
 
-9. Test on one target database first.
+.. code-block:: bash
 
-   .. code-block:: bash
+   docker compose -f db_migrations.yml run --rm simstack-migrations \
+     uv run --no-sync python -m server.migrations.run_workspace_migrations \
+     --scope SERVER show
 
-      uv run python -m server.migrations.run_workspace_migrations \
-        --scope DATABASES \
-        --databases my_test_user_db \
-        show
+Adding a migration
+------------------
 
-      uv run python -m server.migrations.run_workspace_migrations \
-        --scope DATABASES \
-        --databases my_test_user_db \
-        migrate
+1. Define the target schema and how to verify the change. Plan a backup or
+   restore point before modifying production data.
+2. Put workspace migrations under ``server/migrations/`` and central database
+   migrations under ``server/migrations/application/``. Name the file
+   ``YYYYMMDDHHMMSS_short_name.py``.
+3. Set ``name`` to the file stem and choose ``dependencies`` in the same scope.
+   Review the deployed migration state before running it.
+4. Decide whether the old and new Server can share the schema. If they cannot,
+   suspend writes for the migration and deploy the compatible Server before
+   accepting work again.
+5. Update only the affected collections and fields, validate unsupported
+   source values, and log counts. Design for retry after a partial failure.
+6. Verify a downgrade that preserves saved data, or describe forward-only
+   recovery and restoration steps when reversal would discard information.
 
-      uv run python -m server.migrations.run_workspace_migrations \
-        --scope ALL \
-        migrate
-
-      uv run python -m server.migrations.run_workspace_migrations \
-        --scope SERVER \
-        migrate
-
-10. ``db_migrations.yml`` runs ``--scope ALL migrate`` by default. Use that
-    only after one workspace DB is verified.
-
-    .. code-block:: bash
-
-       docker compose -f db_migrations.yml run --rm simstack-migrations
-
-    To target one database from Docker, override the command:
-
-    .. code-block:: bash
-
-       docker compose -f db_migrations.yml run --rm simstack-migrations \
-         uv run python -m server.migrations.run_workspace_migrations \
-         --scope DATABASES \
-         --databases my_test_user_db \
-         migrate
-
-    To run central ``simstack`` database migrations:
-
-    .. code-block:: bash
-
-       docker compose -f db_migrations.yml run --rm simstack-migrations \
-         uv run python -m server.migrations.run_workspace_migrations \
-         --scope SERVER \
-         migrate
+The examples below illustrate migration structure for new field changes. They
+are independent of the migrations shipped in Server.
 
 Example 1: Add Field - ResourceDefinition.is_enabled
 ----------------------------------------------------
@@ -264,62 +243,12 @@ Create ``server/migrations/20260527122000_qm_input_remove_name.py``:
            f"[{name}] Forward-only migration. Restore QMInput.name from backup if rollback is required."
        )
 
-Example 4: Edit Embedded Model - FileList to References
--------------------------------------------------------
+File payload migration
+----------------------
 
-Case: a parent document stores a full ``FileList`` object inside its own data,
-and each ``FileStack`` inside that list must be moved to its own collection.
-
-Partial migration shape:
-
-.. code-block:: python
-
-   def _migrate_embedded_file_stack(file_stack_collection, file_stack_data: dict):
-       file_stack_id = file_stack_data.setdefault("_id", ObjectId())
-       existing = file_stack_collection.find_one({"_id": file_stack_id})
-       if existing is None:
-           file_stack_collection.insert_one(file_stack_data)
-
-       return file_stack_id
-
-
-   def _migrate_file_list_data(file_stack_collection, file_list_data: dict) -> bool:
-       if "file_stacks" not in file_list_data:
-           return False
-
-       new_elements = []
-       for file_stack in file_list_data["file_stacks"]:
-           if isinstance(file_stack, dict):
-               file_stack_id = _migrate_embedded_file_stack(file_stack_collection, file_stack)
-               new_elements.append(file_stack_id)
-           else:
-               new_elements.append(file_stack)
-
-       del file_list_data["file_stacks"]
-       file_list_data["elements"] = new_elements
-       return True
-
-
-   def _migrate_parent_collection(parent_collection, parent_fields: list[str], file_stack_collection) -> int:
-       migrated_count = 0
-
-       for doc in parent_collection.find():
-           changed = False
-
-           for parent_field in parent_fields:
-               parent_value = doc.get(parent_field)
-               if isinstance(parent_value, dict) and _migrate_file_list_data(file_stack_collection, parent_value):
-                   changed = True
-
-           if changed:
-               parent_collection.replace_one({"_id": doc["_id"]}, doc)
-               migrated_count += 1
-
-       return migrated_count
-
-
-   def upgrade(db):
-       file_stack_collection = db["file_stack"]
-       node_registry_count = _migrate_parent_collection(db["node_registry"], ["info_files"], file_stack_collection)
-       file_list_io_count = _migrate_parent_collection(db["file_list_io"], ["file_list"], file_stack_collection)
-       logger.info("[%s] database=%s migrated_node_registry=%s migrated_file_list_io=%s", name, db.name, node_registry_count, file_list_io_count)
+Server provides ``server.migrations.inline_files`` for auditing legacy inline
+file payloads and publishing verified file bytes to object storage. Run it
+with ``--email`` for the workspace owner to inspect the migration. Add
+``--apply`` only after checking the audit output and choosing the maintenance
+window. Use the Server's MongoDB and object storage configuration on the
+operator host.

@@ -3,7 +3,7 @@
 Developer Guide
 ===============
 
-In this section we compiled a list of how-to's to help developers to use simstack efficiently.
+Build workflow nodes, publish scientific values and configure execution resources.
 
 .. toctree::
    :maxdepth: 1
@@ -19,6 +19,7 @@ In this section we compiled a list of how-to's to help developers to use simstac
    fire_and_forget_runner
    docker_nodes
    testing_complex_nodes
+   recovery
    database_migrations
    ci_pipeline
    misc

@@ -1,117 +1,50 @@
 Miscellaneous
-==============
+=============
 
-
-References
-----------
-
-
-
-The challenge in Simstack II is to exploit the features of Next-JS frontend
-without forcing the developer to write Next-JS or server components. In
-Simstack II each user has his/her own MongoDB database, there is an
-additional database used exclusively for authentication.
-
-.. note:: Only one instance of a mongodb database server, of the fastapi
-   server and of the next-js frontend is required per installation.
-
-
-The workflow developer customizes the appearance of workflows for submission,
-data analysis and data visualization using three main mechanisms:
-
-* `React JSON Schema Form <https://rjsf-team.github.io/react-jsonschema-form/>`_
-* `AG-Grid <https://www.ag-grid.com/>`_ is used to generate interactive tables (via Artifacts)
-* `AG-Charts <https://charts.ag-grid.com/>`_ is used to generate interactive graphs (via Artifacts)
-
-Customizing Simstack Models
+Customizing SimStack models
 ---------------------------
 
-.. note:: General information about Simstack models
+SimStack models use Pydantic for validation. Server owns their persistence.
+The ``@simstack_model`` decorator enables additional UI features. A model can
+provide ``json_schema`` and ``ui_schema`` to customize its form. See
+:ref:`persisting_data` for model registration and storage.
 
-Simstack models use `pydantic` for data validation; Server owns their persistence.
-By decorating a class with `@simstack_model`, you enable additional UI-related features.
-You can customize how a model appears in the GUI by implementing `json_schema` and `ui_schema` methods.
-Refer to :ref:`persisting_data` for more details.
+The UI renders model forms with
+`React JSON Schema Form <https://rjsf-team.github.io/react-jsonschema-form/>`_.
+Artifact models can describe tables rendered by
+`AG Grid <https://www.ag-grid.com/>`_ and charts rendered by
+`AG Charts <https://charts.ag-grid.com/>`_.
 
 Scientific publication and resolution
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-------------------------------------
 
-Use ``context.server.values.publish_value(value)`` and ``get_value(ModelType, id)``
-to publish and resolve scientific records through HTTP. Custom models may implement
-``async def prepare_publication(self)`` to normalize scientific fields before
-publication, and ``async def after_resolution(self)`` to rebuild local derived
-state after their referenced values have been resolved. These methods receive no
-database handle. Mark derived runtime fields with ``Field(exclude=True)`` when
-they should not be stored. Hooks run on the client executing the workflow and
-must be safe to repeat on subsequent publication or resolution.
+Use the execution context's scientific values API to publish and read
+scientific records over HTTP:
 
-``query_records(ModelType, filters=[{"field": "energy", "operator": "lt",
-"value": 0}], order_by=[{"field": "energy", "direction": "asc"}], skip=0,
-limit=20)`` selects scientific records before they are resolved. Filters are
-combined with AND; supported comparisons are ``eq``, ``ne``, ``lt``, ``lte``,
-``gt``, ``gte``, ``in`` and ``not_in``. Field names are declared model fields;
-Server resolves storage names. Omitting ``limit`` returns all matching records.
+* ``await context.server.values.publish_value(value)`` publishes a SimStack model.
+* ``await context.server.values.get_value(ModelType, record_id)`` resolves a
+  saved record and its references.
+* ``await context.server.values.query_records(ModelType, ...)`` retrieves saved
+  records by their declared model fields before resolving them.
 
-
-
-Running the above code as a workflow we would like to achieve the following:
-
-* code can be executed on remote resources (possibly in parallel)
-* users can inspect the results in a GUI
-* results can be reused when the workflow failed or in other workflows
-* the workflow can be run from a GUI
-* (workflows can be created from existing components in a GUI)
-
-To address the first points, all data must be serializable. This can be achieved by pickling the inputs/outputs but
-then the data is hidden in the pickled string and not searchable. Here we have chosen Pydantic domain classes to persist the
-data in a database. See: :ref:`persisting-results-section`. This has the charm that routes to access this data can be
-automatically generated.
-
-Overall we need four "servers" to run the workflow:
-
-* The "workflow server" that manages and executes workflows
-* The "runners" that execute parts of workflows on remote resources
-* The "database server" provides an API to the database for the GUI
-* The webserver that serves the GUI
-
+For example, query up to 20 records with negative energy, lowest first:
 
 .. code-block:: python
 
-    @node(parameters=Parameters(resource="my_resource", queue="slurm-queue"))
-    def my_node(arg1: Model1, arg2: Model2, **kwargs) -> SimstackResult:
-        # do something with inputs
-        return outputs
+   records = await context.server.values.query_records(
+       ModelType,
+       filters=[{"field": "energy", "operator": "lt", "value": 0}],
+       order_by=[{"field": "energy", "direction": "asc"}],
+       limit=20,
+   )
 
+Filters combine with AND. Comparisons include ``eq``, ``ne``, ``lt``, ``lte``,
+``gt``, ``gte``, ``in`` and ``not_in``. Server resolves declared field names
+to their storage names. Use ``skip`` and ``limit`` for pagination.
 
-
-.. note::
-  - Each node has a unique task_id which is the ObjectId of entry in the
-    node_registry table in the database
-  - Before control is passed to a node, the calling function will create
-    a directory as workdir/node_name/node_id which is unique to the node.
-  - all files generated by the node should be written into this directory.
-  - nodes can by synchronous or async functions.
-
-
-**Allowed Arguments**
-
-- All **positional** arguments of the wrapped function (my_node) must be
-  **registered** SimStack domain Models. These arguments are automatically persisted
-  in the database.
-- The my_node function must have \*\*kwargs even if they are not used in the
-  function.
-- \*\*kwargs is used to pass information to process the node, but
-  should not be used to pass arguments that affect the result of the
-  function. Presently, Model-type arguments in the \*\*kwargs are not persisted
-  in the database which precludes the execution of such nodes on resources
-  which are different from the function is called.
-
-.. important::
-  Only positional arguments should affect the outcome of the function execution
-
-**Return Types**
-
-While it is easy to check whether the variables
-passed to nodes can be persisted in the database, this can be checked for
-results only in post-processing.
-
+Custom models can define ``async def prepare_publication(self)`` to normalize
+scientific fields before publication and
+``async def after_resolution(self)`` to rebuild local derived state after
+references are resolved. Hooks run in the calling workflow or Python session
+and should be safe to repeat. Set ``Field(exclude=True)`` on derived runtime
+fields to keep them local.

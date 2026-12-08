@@ -3,210 +3,182 @@
 Graphical User Interface
 ========================
 
-SimStack II provides a modern web-based user interface for managing scientific workflows, data analysis, and visualization.
-This guide will walk you through the main features and how to use them effectively.
+Use the web interface to publish workflows, launch jobs and inspect their
+results. Pick the current project in the sidebar before launching or looking
+for a job in **Tasks**. On a narrow screen, use the menu button to open the
+sidebar.
 
-.. Note:: The GUI does not auto-update and has not been tested on mobile devices.
+Main navigation
+---------------
 
-.. figure:: resources/navigation.png
-   :align: center
-   :alt: SimStack Navigation Bar
+* **Submit** opens the workflow launch wizard.
+* **Workflow repos** opens **Workflow repositories**, where you connect Git
+  repositories and publish versions.
+* **Tasks** lists runs in the selected project. Open a row to inspect the job.
+* **Datasets** opens the Dataset Manager for structured data, pandas datasets
+  and NumPy arrays.
+* **Models** opens the Model Inspector.
+* **Docs** opens this guide.
+* **Profile** contains **Account**, **Projects** and **Resources**.
+* **Health** opens the Health Dashboard.
 
-   The main navigation bar at the top of the interface
+Workflow repositories
+---------------------
 
-The navigation bar at the top provides access to different sections of the application,
-including the
+From **Workflow repos**, select **Connect repository**. **Add new workflow** in
+**Submit** opens the same flow. Enter the Git clone URL and tracked branch.
+For a private repository, grant the workspace SSH public key read access on
+the Git host, including any private submodules and Git dependencies needed
+by the workflow.
 
-* **Tasks** to inspect jobs and their results (also: Simstack II icon)
-* **Submit Panel** to submit new workflows (plus icon)
-* **Health Dashboard** for the status of the runners and running remote jobs.
-* **Editor** work in progress
-* **Profile** for user account settings.
+For the first publication, verify the Git source, choose **Manual** or
+**Automatic** updates for the tracked branch and review any optional **Server
+discovery groups** used to load model and node definitions. **Publish version**
+registers that commit. In **Manage**, use **Recheck** to refresh the Git result
+and **Save tracking** to persist a different branch or update mode.
 
-Dashboard
----------
+Each repository has one published version per full Git commit SHA. A new SHA
+gets a new version and a fresh catalogue even if only a helper or dependency
+changed. The version number and full commit SHA appear separately. The
+**Active** version supplies the current catalogue and **Version history**
+lists the other published versions. The **Last run** column describes
+execution recorded for that version. Use the Runner readiness indicators
+to see whether a Runner has prepared the Python environment.
 
-.. figure:: resources/dashboard.png
-   :align: center
-   :alt: SimStack Dashboard
+Open **Python packages** for a version to view the Server discovery groups
+and edit the defaults for each Runner. The published discovery choices stay
+read-only. Saving Runner defaults changes neither the published version nor
+the number of model and node definitions. The same choices are available in
+**Submit** for the selected version and Runner. See :ref:`registering` and
+:doc:`installation` for the authoring and installation steps.
 
-   The main dashboard showing workflow tasks and their status
-
-The dashboard is your central hub for monitoring and managing workflow tasks. It displays a table of all your tasks.
-Rows are color-coded based on their status for easy identification.
-
-* **Yellow**: Submitted
-* **Blue**: Running
-* **Green**: Completed
-* **Red**: Failed
-* **White**: Timed out
-
-You can:
-
-* **Search and Filter**: Search by name or custom name, and filter by task type, category, status, or resource
-* **Sorting**: Click on column headers to sort tasks by name, status, or creation date
-* **Bulk Operations**: Select multiple tasks to perform batch operations like deletion
-* **Task Details**: Click on a task name to view its details, inputs, outputs, and logs
-* **Child Tasks**: Expand tasks to see any child tasks that were spawned during execution (recursively)
-
-.. Note:: Simstack II will recover the results of tasks with the same inputs (not parameters), the same task may therefore occur as a subtaks of multiple parent tasks.
-
-Key columns in the dashboard include:
-
-* **Name**: The workflow node name -- this is the name of the function that generated the task (Click for details)
-* **Custom Name**: User-defined name for the task
-* **Category**: Task category for organization
-* **Status**: Current status (running, completed, failed, etc.)
-* **Resource**: Computational resource used for the task
-* **Created/Started**: Timestamps for task creation and execution
-* **Actions**: Buttons for viewing, editing, or deleting tasks
-
-Viewing Task Details
---------------------
-
-.. figure:: resources/task_details.png
-   :align: center
-   :alt: Task Details View
-
-   Detailed view of a workflow task showing parameters, outputs, and logs
-
-When you click on a task in the dashboard, you'll be taken to the task details page, which provides:
-
-* **Task Information**: Name, ID, status, and timestamps
-* **Inputs**: Input parameters used for the task
-* **Results**: Results and artifacts generated by the task
-* **Artifacts**: Tables and visualizations (if available) that can be created from the task outputs **after** the task has completed **without rerunning the task**
-  This powerful feature allows users to analyze and visualize data in ways that were not initially anticipated when the workflow was created.
-* **Info Items**: All result data of the tasks should be presented in the result section. However, in particular, while debugging, it
-  is useful to have access to input and output files that were used/generated by the task. These files are available in the "Info Items" section for
-  viewing and downloading.
-* **Logs**: Execution logs for debugging and monitoring. There are three kinds of logs:
-    1. **Task Logs**: Logs generated by the specific workflow task, offering detailed information about the task's execution process, including any errors or warnings encountered.
-       In most cases these logs are the most relevant for users to understand the behavior of their workflows.
-
-    1. **System Logs**: Logs generated by the Simstack system itself, providing insights into the overall operation and any system-level issues.
-    2. **Runner Logs**: Logs produced by the resource runner that executed the task, which can help diagnose issues related to the computational environment or resource allocation.
-
-
-You can navigate through different tabs to access various aspects of the task data.
-
-.. figure:: resources/artifacts.png
-   :align: center
-   :alt: Example Chart Artifact
-
-   Example image artifact created by ag-charts. The user can interaction with the data and download it as needed.
+.. _submitting-workflows:
 
 .. include:: submit.rst
 
+Tasks and node details
+----------------------
+
+Use **Tasks** to search and filter runs, sort the table and expand a parent to
+see its child tasks. **Custom name** and **Category** help identify related
+jobs. Open a row to see **Node Data**, including the node, project, status,
+and the repository version and SHA recorded for that run when available.
+Opening or rerunning a historical job uses its saved repository revision
+and recorded execution settings.
+
+* **Inputs** shows values saved for this node.
+* **Results** shows its saved outputs, including result charts where present.
+* **Artifacts** shows generated tables and charts. Use **Open Artifact
+  Editor** to inspect or run artifact mappings for this node. This can add
+  tables or visualizations from existing results without rerunning the
+  scientific workflow.
+* **Info** lists files the workflow attached for viewing or download.
+* **Logs** contains **Task** messages recorded during this task and
+  **Account** entries from the last hour, including other tasks in the
+  account. **Lifecycle** shows this task's registration, start and status
+  events for ordinary accounts. Administrators instead see **Server**,
+  which contains the last 100 lines from the Server process log.
+
+Datasets
+--------
+
+Open **Datasets** and choose **Datasets**, **Pandas Datasets** or **Numpy
+Arrays**. In the first tab, select a dataset to inspect metadata, sections,
+rows and row details. Use **Merge Selected** for compatible datasets with
+the same structure and choose a download format where available. The pandas
+tab can import CSV. The array tab can import NumPy or CSV files and preview
+stored values. See :ref:`datasets` and :ref:`persisting_data`.
+
+Model Inspector
+---------------
+
+Open **Models** to search by model name, full Python mapping, fields or node
+usage. Filters help find models used by nodes or models with JSON or UI
+schemas. A model appears once for its full Python path in each repository's
+active catalogue. **Details → Version history** lists published definitions
+for the same model, with the version number and full Git SHA. Historical
+versions stay available for saved runs without adding rows to the active catalogue.
+
+Resources and Runner access
+---------------------------
+
+Open **Profile → Resources**. **Runner connection** is at the top. Select
+**Connect Runner**, enter the **Resource string (Runner name)**, hostname,
+queue and working directory, then save the Runner. Copy the one-time command
+to the Runner host. In the row's **Manage** dialog, use **Show connect
+command** when connecting an existing Runner. See :doc:`installation` for
+the setup and manual Runner launch.
+
+The command expires at the time shown alongside it and can be used once.
+It exchanges an enrollment token, which lasts 10 minutes by default, for
+Runner API credentials. In **Manage → Additional settings → Runner access
+token**, the issued and expiry times and last four characters identify the
+Runner token. A new Runner token lasts 365 days by default. Allow active
+jobs to finish and stop the Runner before rotating or revoking its token.
+The old credential loses API access as soon as the change takes effect.
+
+The **Runners** table shows five rows per page, the default resource and a
+summary of each Runner's connection status. **Manage** shows heartbeat
+details and scheduling status. Use **Pause new tasks** to keep running jobs
+active while blocking new ones, **Resume tasks** to accept jobs again or
+**Restart Runner** to request a restart. **Upload JSON** and **Export JSON**
+are below the table. The **Download TOML template** action at the bottom of
+the dialog provides a manual config with the API URL and a token placeholder.
+
+Resource assignments
+~~~~~~~~~~~~~~~~~~~~
+
+The **Resource assignments** table is below the Runner list. Add or edit a
+rule in its dialog, or use the add-rule action on a Runner's row to
+preselect that Runner. Each rule has one target Runner or ``self`` to keep
+the child in its current execution context. For a named Runner, rules can
+also override the queue and Slurm settings. Several rules can target the
+same Runner.
+
+Use a known node from the suggested paths or type your own pattern with
+``*``. More specific patterns take precedence, so ``master.*.gaussian``
+matches ahead of ``*.gaussian``. **Manage status** enables or disables
+existing rules. In **Submit → Launch**, the workflow's call tree and rule
+table show which rules apply to the selected workflow. See
+:doc:`resource_config` for program-level configuration.
 
 Health Dashboard
 ----------------
 
-.. figure:: resources/health_dashboard.png
-   :align: center
-   :alt: Health Dashboard
+* **Latest Runner events** shows recent heartbeats and lifecycle reports.
+  Any displayed Runner Git status describes the Runner's own local project
+  checkout. To verify the workflow commit prepared or used for a run, check
+  **Workflow repos** or that task's details.
+* **Slurm job status** shows scheduler information reported by Runners.
+* **Operational logs → Latest run lifecycle** shows Server-recorded
+  registration, start and status events for your most recent run. For
+  administrators, **Server process log** shows the latest 200 Server log
+  lines instead.
+* **Operational logs → Recent account logs** shows entries for your account
+  from the last hour, including other tasks.
 
-   The health dashboard showing system status and resource utilization
+For a stopped or unreachable Runner, inspect its local ``runner.log`` on the
+Runner host. The installer prints its path. For a specific task, start with
+the **Logs** section of **Node Data**.
 
-The Health Dashboard provides real-time monitoring of system components and resource utilization. It displays:
+Account
+-------
 
-* **Runner Events**: Status updates from resource runners
-* **System Health**: Overall health status of different components
-* **Resource Utilization**: CPU, memory, and storage usage statistics
-
-This dashboard is particularly useful for administrators and users who need to monitor the performance of their workflows and the system as a whole.
-
-Data Visualization
------------------
-
-.. figure:: resources/data_visualization.png
-   :align: center
-   :alt: Data Visualization
-
-   Interactive data visualization using AG-Charts
-
-SimStack II provides powerful data visualization capabilities using AG-Charts:
-
-* **Interactive Charts**: Zoom, pan, and hover for details
-* **Multiple Chart Types**: Line, bar, scatter, pie charts, and more
-* **Customization**: Adjust colors, labels, and other visual properties
-* **Export**: Save charts as images for reports or presentations
-
-To access visualizations:
-
-1. Navigate to a completed task
-2. Select the "Visualization" tab
-3. Choose from available chart types based on the task's outputs
-4. Interact with the chart to explore the data
-
-Data Tables
------------
-
-.. figure:: resources/data_tables.png
-   :align: center
-   :alt: Data Tables
-
-   Interactive data tables using AG-Grid
-
-For tabular data, SimStack II uses AG-Grid to provide interactive tables with:
-
-* **Sorting and Filtering**: Click column headers to sort, use filters to find specific data
-* **Column Resizing**: Adjust column widths by dragging
-* **Row Selection**: Select rows for export or further analysis
-* **Pagination**: Navigate through large datasets with ease
-* **Export**: Download data as CSV or Excel files
-
-User Account Management
------------------------
-
-.. figure:: resources/user_account.png
-   :align: center
-   :alt: User Account Management
-
-   User account settings and preferences
-
-SimStack II provides user account management features:
-
-* **Login/Logout**: Secure authentication system
-* **Registration**: Create a new account with email verification
-* **Profile Settings**: Update personal information and preferences
-* **API Tokens**: Generate and manage API tokens for programmatic access
-
-Tips for Effective Use
----------------------
-
-* **Custom Names**: Give your tasks meaningful custom names for easier identification
-* **Categories**: Use categories to organize related tasks
-* **Regular Monitoring**: Check the Health Dashboard periodically to ensure system health
-* **Batch Operations**: Use bulk selection for efficient management of multiple tasks
-* **Search and Filters**: Utilize search and filters to quickly find specific tasks
+Use **Profile → Account** to view the account status, change your password
+or see whether your workspace is provisioned. An administrator provisions
+workspace storage. The browser and Runners use the SimStack API.
 
 .. _writing-gui-section:
 
 Exposing Workflows in the GUI
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+-----------------------------
 
 Concept
--------
+~~~~~~~
 
-The components of the graphical user interface are illustrated below. With a
-Next-js frontend, we use one of the most modern web-frameworks with a large
-community supporting a plethora of packages.
-
-.. figure:: resources/GUI\ Concept.webp
-   :align: center
-   :alt: GUI Concept Design
-
-   Overview of the graphical user interface concept
-
-The challenge in Simstack II is to exploit the features of Next-JS frontend
-without forcing the developer to write Next-JS or server components. In
-Simstack II each user has his/her own MongoDB database, there is an
-additional database used exclusively for authentication.
-
-.. note:: Only one instance of a mongodb database server, of the fastapi
-   server and of the next-js frontend is required per installation.
-
+SimStack generates the workflow form from its model schemas. The workflow
+author controls fields, tables and plots in Python. See :ref:`model-appearance`
+for schema customization and :doc:`architecture` for the deployment.
 
 The workflow developer customizes the appearance of workflows for submission,
 data analysis and data visualization using three main mechanisms:
@@ -215,8 +187,8 @@ data analysis and data visualization using three main mechanisms:
 * `AG-Grid <https://www.ag-grid.com/>`_ is used to generate interactive tables (via Artifacts)
 * `AG-Charts <https://charts.ag-grid.com/>`_ is used to generate interactive graphs (via Artifacts)
 
-Customizing Simstack Models
----------------------------
+Customizing SimStack Models
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. note:: General information about Simstack models
 

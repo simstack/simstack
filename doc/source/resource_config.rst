@@ -1,38 +1,28 @@
+.. _program-execution:
+
 Program Execution
 =================
 
-When developers write new nodes that execute external programs they cannot know the specifics of the resources on which these nodes are to be run. 
-Simstack separates the program execution logic from the specifics of a particular resource. The ``ResourceConfig`` class handles resource-specific 
-configurations from a ``config.toml`` file. It provides methods to retrieve program parameters, setup scripts, 
-and run commands in a controlled environment (optionally using temporary directories).
+Configure Runner registration, its work directory and queue defaults in
+**Profile → Resources**. These options control where SimStack runs a task.
+The Python dependency groups selected for repository preparation determine
+what is installed in its Python environment.
 
+Use the repository's ``config.toml`` for scientific programs such as ORCA. It
+provides commands, setup scripts and scratch paths for each resource. Managed
+repository runs read the file from the pinned checkout. A machine-local
+configuration supplied with ``--config`` can provide site-specific program
+settings. Use the enrolled resource name for the TOML section so it matches
+the resource selected for the run.
 
-The config toml is structured by resources, i.e. if you have resources hpc1 and small-computer and my-laptop sections starting with [hpc1], [small-computer], [my-laptop]
-contain the data for each of these nodes. The convenience functions return the data for the actual resource. In principle you are totally free 
-which information you store in ``config.toml`` for your own nodes, but the convenience functions implement often used features, such as
-
-- using scratch space for program execution and where that is 
-- startup scripts 
-- the actual command to execute to run the programs
-
-.. note::
-   An instance of ``ResourceConfig`` is provided by the context
-
-
-The documentation below explains the current defaults. Standard nodes are then simply executed by:
-
-
+An active workflow can call the current resource configuration through
+``context.resource_config``:
 
 .. code-block:: python
 
-   from pathlib import Path
    from simstack.core.context import context
 
-   input_files: List[str | FileStack] = [...]
-   output_files: List[str | FileStack] = [...] 
-   result = context.resource_config.run("program-name", input_files, output_files) 
-
-
+   success = context.resource_config.run("orca", input_files, output_files)
 
 
 ResourceConfig Class
@@ -48,7 +38,8 @@ The ``ResourceConfig`` class is located in ``simstack.util.resource_config``.
 Initialization
 ~~~~~~~~~~~~~~
 
-The ``ResourceConfig`` is initialized with a path to the configuration file (or directory containing ``config.toml``) and the name of the resource.
+``ResourceConfig`` takes a configuration file or an existing directory
+containing ``config.toml``, together with the resource name.
 
 .. code-block:: python
 
@@ -65,7 +56,7 @@ Methods
 *   ``os``: Property that returns the operating system of the resource (defaults to "linux").
 *   ``program``: Property to get or set the current program name.
 *   ``setup(node_runner=None)``: Executes the setup scripts defined for the resource.
-*   ``run(program_name=None, input_files=None, output_files=None, node_runner=None)``: Executes the program command, handling file transfers and temporary directories based on configuration.
+*   ``run(program_name, input_files=None, output_files=None, node_runner=None)``: Executes the configured command and stages files in temporary directories when requested.
 *   ``get_program()``: Retrieves configuration for the current program.
 *   ``get_setup_params()``: Retrieves setup configuration for the current resource.
 *   ``get_postprocessing_params()``: Retrieves post-processing configuration.
@@ -100,7 +91,12 @@ Contains scripts to be executed before any program run and configuration for tem
        "module load orca",
        "export MY_VAR=value"
    ]
-   tmp_base_dir = "/path/to/scratch" # Can also be a command like "set TMP_BASE_DIR=..."
+   tmp_base_dir = "/path/to/scratch"
+
+Set ``tmp_base_dir`` to a writable path on the execution host. Path
+expressions can use environment variables, for example
+``${TMPDIR:-/tmp/${USER}}``. The Slurm batch wrapper can supply per-task scratch
+for each array member.
 
 Post-processing Section
 ~~~~~~~~~~~~~~~~~~~~~~~

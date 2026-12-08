@@ -9,24 +9,22 @@ SimStack II is a modern, Python-based workflow system with a web-based graphical
 Key features
 ^^^^^^^^^^^^
 
-* **GUI-driven execution:** Workflows are submitted via a :ref:`graphical user interface <using-gui-section>`, which is auto-generated from the :ref:`Python code <writing-gui-section>`.
-* **Persistent results:** Inputs and results are stored automatically in a non-SQL database so they can be reused and re-analyzed.
-* **Flexible workflows:** Workflows can be generated dynamically at runtime, nested, and executed across different remote resources.
-* **Artifacts for analysis:** Tables, plots, and other artifacts can be created during or after workflow execution to support data analysis.
-* **Simple authoring model:** :doc:`Workflows <workflows>` are written as decorated plain Python functions.
+* **Workflow authoring and publication:** Write :doc:`workflows` as decorated
+  Python functions. Connect their Git repository in **Workflow repos** to
+  publish a catalogue pinned to a Git commit.
+* **Execution:** Configure inputs and execution settings in **Submit**, then
+  follow the run in **Tasks**. Workflows can be nested and distributed across
+  Runners.
+* **Persistent inputs and outputs:** Server manages scientific records in
+  MongoDB and stores larger payloads in S3-compatible storage. Runners
+  communicate with the Server API. Saved results are available for inspection
+  and re-analysis.
+* **Exploring results:** Inspect model schemas in **Models**, browse data in
+  **Datasets**, and generate additional tables or plots from completed runs
+  in the Artifact Editor.
 
-Roadmap
-^^^^^^^
-
-Future versions are planned to (roughly in this order):
-
-* integrate research data management
-* provide tools to wrap other workflow systems
-* implement artifact generation via the GUI
-* enable data aggregation via the GUI
-* enable workflow development via the GUI
-
-For a quick start, see :doc:`installation` and start using SimStack II via the :ref:`graphical user interface <using-gui-section>`.
+For a quick start, see :doc:`installation` and the
+:ref:`graphical user interface <using-gui-section>` guide.
 
 Motivation
 ~~~~~~~~~~
@@ -86,6 +84,6 @@ SimStack II is designed with the following priorities:
 * Results are persisted and accessible for re-analysis, ideally through the GUI.
 * Workflow components are implemented in Python, with minimal coding overhead.
 * Workflows expose results in a UI that is (to a large extent)
-  automatically generated on the basis of the python code additional frontend development.
+  generated from the Python code without additional frontend development.
 
-.. include:: architecture.rst
+See :doc:`architecture` for component and storage responsibilities.

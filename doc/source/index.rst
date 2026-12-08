@@ -10,6 +10,7 @@ SimStack II Documentation
    :caption: Contents:
 
    overview
+   architecture
    workflows
    ui_documentation
 

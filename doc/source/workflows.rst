@@ -5,7 +5,7 @@ Workflows
 
 .. note::
 
-    This section is intended for workflow developers but also helpful to users. A more detailed how-to for nodes is given in :ref:`developer-guide`
+    This section is intended for workflow developers but also helpful to users. A more detailed how-to for nodes is given in :ref:`developer_guide`
 
 From Python to Workflows
 ------------------------
@@ -39,11 +39,11 @@ the following:
 * The results of the nodes should be persisted in the database and visible in the GUI
 * The nodes should be executable on remote resources
 
-To achievieve this, we need to make the following changes in the code:
+To achieve this, we need to make the following changes in the code:
 
 * decorate the functions that should be visible in the GUI with the `@node` decorator
 * ensure that all input and output types of the nodes are registered SimStack domain Models
-* specifiy where the nodes should be executed
+* specify where the nodes should be executed
 
 For the specific example above the code looks as follows:
 
@@ -69,25 +69,22 @@ models for these types (see: :mod:`simstack.models.base_types`).
 The @node decorator embeds the simple python functions into a complex workflow class
 (see: :func:`simstack.core.node.node` in module: :mod:`simstack.core.node`).
 
-To allow Simstack II with new data models you need to register them once, see :ref:`persisting_models`.
-In order execute nodes via the UI you need to register the nodes. This would result in a workflow where all nodes are
-visible in the GUI (:ref:`submitting-workflows`).
-The nodes `adder` and `multiplier` would be executed on a runner running on "my-remote-host".
-The adder would be submitted to the "slurm-queue" and the multiplier would be executed immediately in the foreground.
-add_multiply_python would be executed on the default resource by a runner called `local`. You can change these defaults in the UI.
-The relationship between the classes in the code, the tables in the database
-and the representation of this data in the GUI, these models are discussed in :ref:`persisting-results-section`.
+Publish the workflow repository under **Workflow repos** so **Submit** can
+find the node functions and their model schemas. See :ref:`registering` and
+:ref:`submitting-workflows`.
 
-Here are some ground rules to write workflows in Simstack II:
+In this example, a Runner named ``my-remote-host`` runs ``adder`` through
+Slurm and ``multiplier`` directly. The top-level workflow uses the resource
+selected at launch. Resource assignment rules can route individual child calls.
 
 .. important::
-  - Node functions must have a **unique name** (across the whole installation).
-  - Node functions must have the **\*\*kwargs argument**
-  - Node functions must **pass** the \*\*kwargs argument to nodes they call
-  - Node functions must be **registered in the node_model table** of the database
-    by running make_node_table (:ref:`registering`)
-  - All positional arguments of node functions must be **registered Models** in the model_table of the database
-    by running make_model_table (:ref:`registering`). Presently kwargs for models are not supported.
+
+   - Define node functions at stable, importable Python paths.
+   - Accept ``**kwargs`` and pass it to any nested node calls so that parent
+     execution and workflow context are preserved.
+   - Use SimStack domain models for inputs and structured outputs. Declare the
+     types in the function signature so discovery can publish their schemas.
+   - Publish the Git revision before looking for a node or model in the UI.
 
 Beyond that nodes functions are normal python functions which can use the full flexibility of python.
 The can call other functions or other nodes, but should **avoid "closures"**, such as global variables.
@@ -107,167 +104,44 @@ by the following considerations:
 Return Types
 ~~~~~~~~~~~~
 
-In workflows, the results of node functions must be visible in the databse and may be
-processed by other nodes. This means that **results** of the nodes must by SimStack domain models which
-can be visualized in the GUI and passed to other nodes which may execute on different resources.
+Return typed SimStack domain models for scientific values other nodes need
+to consume. Use file references for binary or native program outputs that
+downstream nodes need to retrieve. Server persists the result metadata and
+stores published file bytes in object storage. See :ref:`persisting_data`.
 
-In order to encapsulate data processing, this essentially **precludes the use
-of files as relevant results**. Many terminal nodes will call external
-programs that return their output in file format. In Simstack, all human
-readable content of these files should be **parsed into Simstack Model types**
-that can be stored in the database. In many cases the output files of
-terminal nodes will nevertheless be required input by other terminal nodes. In
-order to facilitate processing, references to these files should be stored in
-the output to avoid error-prone parsing and recreation.
+A node can return a domain model, a ``SimstackResult`` such as ``NodeRunner``,
+or a boolean that signals success or failure.
 
-THe following return types od node_functions are supported:
+NodeRunner results, files and logs
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-- any **registered** Model (:ref:`registering`),
-- True or False, the indicating success or failure,
-- a class derived from SimstackResult, in particular NodeRunner,
-- None will result in failure
-
-:class:`simstack.core.simstack_result.SimstackResult` provides a framework to
-return more than one result, including files and info_files to the calling
-function. The class NodeRunner is a child class of SimstackResult and
-provides useful helper functions to manage results, files and logging
-(see below).
-
-The Noderunner Helper Class
-~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-:class:`simstack.core.node_runner.NodeRunner` instances provide
-useful quality-of-life features from logging to
-the management of results. In realistic applications, nodes generate a lot of
-auxiliary data, such as log-files of external programs, that are not results,
-but useful to keep track of the data-flow. To facilitate oversight over
-nodes that are executed remotely, it is useful to capture the available
-output of nodes, even when they fail. The NodeRunner
-class offers some quality-of-life features for this. Each node is passed an
-instance of NodeRunner in the \*\*kwargs.
-
-You can add output by:
-
-- adding any **registered** Models to the node_runner as attributes
-- appending FileStack instances to node_runner.files
-- appending FileStack instances to node_runner.info_files
-
-**Node Example with NodeRunner**
+SimStack passes a :class:`~simstack.core.node_runner.NodeRunner` in
+``kwargs["node_runner"]``. Assign result models as named attributes.
+Append output files to ``files`` and diagnostic files to ``info_files``.
+The runtime publishes those values for the execution.
 
 .. code-block:: python
+
+    from simstack.core.node import node
+    from simstack.core.simstack_result import SimstackResult
+    from simstack.models.files import FileStack
 
     @node
-    def my_node(*args,**kwargs) -> SimstackResult
-        # get the supplied node_runner first
-        node_runner = kwargs.get('node_runner',None)
-        if node_runner is None:
-            raise ValueError('no node_runner')
-        # your code here ....
+    async def collect_program_output(**kwargs) -> SimstackResult:
+        runner = kwargs["node_runner"]
+        runner.files.append(FileStack.from_local_file("result.dat"))
+        await runner.make_info_files("program.log", "*.out")
+        return runner.succeed("Collected program output")
 
-        file_with_data = FileStack.from_local_file("my_important_file.dat")
-        node_runner.files.append(file_with_data) # file_with_data will be added
-                                                 # automatically to the result
-                                                 # table of the NodeRegistry
-                                                 # entry
+The example assumes the files were produced in the task's working directory.
+Call ``runner.info(...)`` or the corresponding log level to associate a message
+with the task. Runner sends logs through the Server API and **Tasks** displays
+entries for the selected run. The same helper offers
+:meth:`~simstack.core.node_runner.NodeRunner.subprocess` for executing external
+programs and collecting their output.
 
-        some_file_with_log_output = FileStack.from_local_file("my_log.txt")
-        # will not be added to the result tables but to the info_files tab or the node and
-        # can be inspected in the gui for potential problems or output
-        # that has not been parsed.
-        node_runner.make_info_files(some_file_with_log_output)
-
-        if some_error:
-            # this error will be caught in the calling function
-            # which will post-process the results above this line
-            # but set the task_status to TaskStatus.FAILED
-            raise RuntimeError("Something went wrong")
-
-        my_data = ArrayStorage(name="my cool numpy result")
-        my_data.set_array(numpy_array)
-        node_runner.my_data = my_data # will also be added to the result table
-
-        return node_runner.succeed("happy ending") # node_runner is a child
-                                                   # class of SimstackResult
-
-
-.. note::
-   NodeRunner.make_info_files(file1,file2,pattern1,pattern2) is a more clever way to append many files to the info_files list.
-   NodeRunner.info_file_patterns defines a standard set of endings to include automatically
-
-.. note::
-  The instance of NodeRunner passed from the calling function, will be
-  post-processed by the calling function even when the node fails. This allows
-  capturing of partial output, in particular the info_files.
-
-.. note::
-  The call to your actual function is always wrapped in a try-except-block.
-  In most scenarios you do not need your own try-except-finally blocks in the
-  node
-
-
-
-**Data Provided by \*\*kwargs**
-
-.. code-block:: python
-
-    node_runner = NodeRunner(self._func.__name__, None, task_id=self.id)
-    node_kwargs = {
-        'node_runner': node_runner,
-        'parent_id': self.id,                # DO NOT CHANGE & pass to children
-
-        'task_id': self.id,                  # DO NOT CHANGE & pass
-        'call_path': self.call_path,         # DO NOT CHANGE &
-        'parent_parameters': self.parameters,   # this must have a name different from parameters, because
-                                                # otherwise this setting will override all the parameters of
-                                                # the child nodes
-        'recompute_artifacts': self.recompute_artifacts,
-        'custom_name' : self.custom_name
-    }
-
-    if self.parameters.force_rerun:
-        node_kwargs['force_rerun'] = True
-
-**Logging**
-
-In order to keep track of the node execution, the Simstack core modules and
-user written nodes should write logs. Simstack will initialize a custom
-database logger which will be added to the logging system. In your node you
-can therefore just instantiate and use a logger
-
-.. code-block:: python
-
-    import logging
-    logger = logging.getLogger("name")
-
-    @node
-    def my_node(*args,**kwargs) -> SimstackResult
-
-        node_runner = kwargs['node_runner'] # should never fail
-
-        # this will log to the database and be visible in the general logs
-        logger.info("Some message I will never find")
-
-        # this will be shown in a special tab called task-logs which collects
-        # only messages for this node
-        logger.info(f"task_id: {node_runner.task_id} informative message")
-
-        # node_runner will add the task_id info
-        node_runner.info("another informative message")
-
-The node_runner helper functions are provided for all log-levels.
-
-.. note::
-    Simstack generates a lot of log messages. Use the task_id mechanism as
-    much as possible to provide useful info
-
-**Executing external programs**
-
-The NodeRunner class provides :func:`simstack.core.NodeRunner.subprocess` to
-facilitate execution of external programs. This helper function will execute
-a command in the current shell and automatically add standard output and
-error to the info_files of the node. The function returns True/False upon
-success and failure. Stdout and sterr of the last command are also stored in
-attributes so that they can be parsed by the node.
+Pass ``**kwargs`` when invoking child nodes so their task and parent context
+are carried along.
 
 Node Decorator Arguments
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -279,24 +153,13 @@ The node decorator may have arguments.
 - recompute artifacts: without executing the node or its children recompute
   all artifacts.
 
-The :class:`simstack.models.parameters.Parameters` can specify
-
-* a resource :class:`simstack.models.parameters.Resource` which must be one
-  of the resource names listed in the configuration file(:ref:`configuration-file`).
-  Specifying the resource ``self`` (the default) means that the node will be
-  executed on the same resource as the calling node.
-* a queue (makes sense only for remote resources), with values ``default`` for
-  immediate execution, ``slurm_queue`` for submission to the batch system by
-  slurm
-
-.. note:
-
-  The parameters are passed to the node as ``parent_parameters`` in the
-  \*\*kwargs because terminal nodes may need the memory settings etc for
-  mpi or other values
-
-The slurm parameters are specified in Parameters has an attribute
-``slurm_parameters`` of type: :class:`simstack.models.parameters.SlurmParameters`.
+Use :class:`~simstack.models.parameters.Parameters` to set the resource,
+queue and Slurm options. A resource name refers to a Runner in the workspace.
+Use ``self`` to keep a child in the calling node's execution context.
+Queue ``default`` runs directly on the selected resource. Queue
+``slurm-queue`` submits through Slurm and uses the
+:class:`~simstack.models.parameters.SlurmParameters` value provided in
+``slurm_parameters``.
 
 Set ``SlurmParameters(array="0-9%2")`` to submit ten native array elements
 and run up to two at once. The node can read its index from
@@ -326,50 +189,28 @@ on-the-fly when calling the node:
 Node Execution
 --------------
 
-The node decorator wraps the actual execution of the function into a series
-of operations controlled by the class Node.
+The ``@node`` decorator sends calls through SimStack's execution layer. The
+Server resolves execution routing and looks for compatible prior results using
+the node, inputs, code and environment identity. Selecting **Force rerun**
+bypasses result reuse. Compatible in-progress work can be shared when its
+execution route matches.
 
-- before execution all arguments and the function body are hashed using
-  :func:`simstack.core.hash.complex_hash_function`, which will infer how to
-  deal with nested objects, such as list, dicts, classes, etc.
-  For SimStack domain models which have a ``complex_hash_function`` this function will
-  override the default behavior. Odmantic ObjectId are not hashed.
-- if a completed NodeRegistry :class:`simstack.models.node_registry.NodeRegistry`
-  entry matching the function name, argument hash and function hash is found,
-  its result is reused. A non-completed matching entry is reused only when its
-  resource, queue, Docker flag and Slurm parameters match the current execution
-  route. Otherwise, a new registry entry is created. ``force_rerun=True`` always
-  bypasses reuse.
-- if no reusable NodeRegistry entry exists a new one is created with
-  TaskStatus.SUBMITTED
-- the node class then calls the function :func:`simstack.core.node.Node.run_somewhere`
-  which executes the node locally using
-  :func:`simstack.core.node.Node.execute_node_locally` or waits until
-  the task status is changed in the database by a runner. This function will
-  set the ``status`` field in the ``node_registry`` entry depending on the
-  outcome of the node execution an process the data in ``node_runner``
-- after node execution the results from remote nodes are loaded from the
-  database.
-
-.. note::
-  Timeouts for remote execution are not yet implemented.
+The Runner executes the admitted task and records progress and results through
+the Server API. Scientific outputs can include structured models and file
+references. See :ref:`persisting_data` and :ref:`workflow-recovery`.
 
 Remote Execution
 ~~~~~~~~~~~~~~~~
 
-Nodes scheduled to run on a remote execution require a runner
-(:func:`simstack.core.runner.runner`) to be running on that resource with the
---resource flag set to the name of that node. The user or the administrator
-has to install Simstack and the relevant user repositories on the remote
-server and specify the information relevant to the remote node in the
-``simstack.toml`` configuration file (see: :ref:`configuration-file`). This
-needs to be done only once.
+Connect a Runner on each execution machine using **Profile → Resources**.
+Publish code updates through **Workflow repos**. Server requests preparation
+of the pinned Git revision and selected dependency groups. Runner reports
+readiness for the resolved environment, and running tasks retain their original
+revision and environment.
 
-Publish a new repository revision through Server when workflow code changes.
-Server requests preparation of that revision and its resource-specific extras
-through the Runner API. Tasks are admitted after the prepared runtime is ready;
-running tasks retain their original revision and environment. Runner does not
-update the active checkout or its environment in place.
+For a Slurm job, select ``slurm-queue`` and set **Maximum Runtime** for the required
+walltime within the partition or QoS limits. That setting is passed to the
+scheduler as ``--time``.
 
 .. _registering:
 
@@ -396,62 +237,17 @@ Server registers the resulting catalogue; running a builder locally does not
 write a database.
 
 
-.. code-block:: python
+Troubleshooting
+~~~~~~~~~~~~~~~
 
-    [paths]
-    # Path configuration for the PathManager.
-    # Each path entry should have a path and an optional drops value.
-    # The path is the directory to search for Python files
-    # The "drops" value is a prefix to drop from module names (for import paths)
-    models = { path = "src\\simstack\\models", drops = "src" }
-    methods = { path = "src\\simstack\\methods", drops = "src" }
-    ui_testing = { path = "src\\simstack\\ui_testing", drops = "src" }
-    applications = { path = "applications", drops = "", use_pickle = false }
-    tests = { path = "tests", drops = "", use_pickle = false }
-    projects = { path = "projects", drops = "",
-                         use_pickle = false }
-
-The first 4 entries are standard paths. The first three (models, methods,
-ui_testing) belong to the Simstack core. ``applications`` is the standard
-directory where you should install community application packages for
-specific application domains.
-
-The nodes and application programs written by you should go under
-``projects``.
-
-Most Common Errors & Problems
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-* remote runners are not on the same branch or not up-to-date (see Health
-  Check in the GUI)
-* you can set the branch of the runners in the GUI (in profile). Unless in ver special
-circumstances all runners should be on the same branch.
-* all runners will periodically update from git. when the branch has changed the **default runner** will
-recreate models and nodes. the runners will update --locked, i.e. they need an up-to-date uv.lock
-* model and node creation is incremental. when you move things around the exisiting bindings will be
-overridden, but if you delete models and nodes the database will not know this (which is intended because
-data may still exist in the db)
-* when you not only develop your own package but also the simstack core (you should not), it makes
-sense to clone simstack as a subrepo into you main repo. You then must run ``uv lock --upgrade-package simstack``
-after commits of simstack to keep your pyproject.toml up to date. after that you must run `` uv sync --locked`` and commit again
-your main repo so that the runners can update simstack.
-* node or model not registered in the database (see :ref:`registering`)
-* node or model not imported correctly (see below)
-* forgetting \*\*kwargs in the node function definition. Nodes will crash.
-* relative imports suggested by IDE:
-
-.. code-block:: python
-
-    from models import Model
-    from core.nodes import node
-
-
-make sure all imports are relative to simstack. For example:
-
-.. code-block:: python
-
-    from simstack.core.parameters import Parameters
-    from simstack.core.workflow import Workflow
-    from simstack.core.runner import Runner
-
-or relative the other top-level modules. e.g. applications
+- **A workflow is missing in Submit.** Check that the selected commit is
+  published and active. Check the Server discovery groups if the package
+  could not be imported. Confirm that the node and model paths are importable.
+- **A Runner is waiting or preparation failed.** Check the resource's readiness
+  in **Workflow repos** and its heartbeat in **Resources**. Check read access
+  to private repositories, submodules and dependencies, host trust, and the
+  committed ``uv.lock`` for packaged workflows.
+- **A child executes on an unexpected resource.** Check the matching path
+  rules and the node's routing settings. A more specific path pattern wins.
+- **A node fails before running scientific code.** Check that nested calls
+  pass ``**kwargs`` and modules can be imported from the pinned environment.
