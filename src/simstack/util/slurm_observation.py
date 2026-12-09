@@ -96,6 +96,7 @@ def observe_job(job_id, *, restart_count=None, queue=None):
         "observed_at": datetime.now(timezone.utc).isoformat(),
     }
     errors, queue_known = [], False
+    queue_has_record = False
     array_base = "_" not in str(job_id)
 
     def matches(identity):
@@ -103,7 +104,9 @@ def observe_job(job_id, *, restart_count=None, queue=None):
 
     try:
         rows, error = queue if queue is not None else read_job_queue(array_elements=not array_base)
-        for fields in rows.get(str(job_id), ()):
+        queue_records = rows.get(str(job_id), ())
+        queue_has_record = bool(queue_records)
+        for fields in queue_records:
             state = _state(fields[1])
             if state in ACTIVE_STATES:
                 return {
@@ -197,15 +200,15 @@ def observe_job(job_id, *, restart_count=None, queue=None):
             return result
     except QUERY_ERRORS as exc:
         errors.append(str(exc))
-    reason = (
-        "; ".join(errors)
-        if errors
-        else "Job absent from queue; accounting has no conclusive outcome"
+    job_absent = queue_known and not queue_has_record and not errors
+    reason = "; ".join(errors) or (
+        "Job absent from queue and accounting" if job_absent
+        else "No conclusive scheduler outcome"
     )
     return {
         **observed,
         "kind": "unknown",
-        "job_absent": queue_known and not errors,
+        "job_absent": job_absent,
         "reason": reason[:500],
         "source": "scheduler",
     }

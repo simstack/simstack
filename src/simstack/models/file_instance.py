@@ -103,53 +103,57 @@ class FileInstance(EmbeddedModel):
             or `Path`.
         :param make_copy: Indicates whether a secure local copy of the file should
             be made within the application's working directory. Defaults to True.
+        :param tasks_id: Task ID for log entries. Uses the current task when empty.
         :return: A `FileInstance` object initialized with file details.
         :rtype: FileInstance
         :raises ValueError: If there are issues during the creation of the
             `FileInstance` from the specified local file.
         """
-        source_path = path if isinstance(path, Path) else Path(path)
-        if not source_path.is_file():
-            raise FileNotFoundError(f"Source file not found: {source_path}")
+        from simstack.core.task_id import get_task_id
 
-        # Prepare the content field if in_memory is True
-        resolved_path = Path(path).resolve()
-        # Find 'simstack' in the path and compute the relative path from its parent
+        active_task_id = tasks_id or get_task_id()
+        task_prefix = f"task_id: {active_task_id} " if active_task_id else ""
+        source_path = path if isinstance(path, Path) else Path(path)
+        try:
+            if not source_path.is_file():
+                raise FileNotFoundError(f"Source file not found: {source_path}")
+            resolved_path = source_path.resolve()
+        except OSError as exc:
+            logger.error("%sFailed to read %s: %s", task_prefix, source_path, exc)
+            raise
+
         from simstack.core.context import context
 
-        workdir = context.config.workdir
-        resolved_workdir = Path(workdir).resolve()
-        if tasks_id == "":
-            logger.debug(f"workdir is {resolved_workdir} path is {resolved_path}")
-        else:
-            logger.debug(
-                f"task_id: {tasks_id} workdir is {resolved_workdir} path is {resolved_path}"
-            )
+        resolved_workdir = Path(context.config.workdir).resolve()
+        logger.debug("%sworkdir is %s path is %s", task_prefix, resolved_workdir, resolved_path)
+        local_path = source_path
         try:
             relative_path = resolved_path.relative_to(resolved_workdir)
         except ValueError:
-            if tasks_id == "":
-                logger.error(
-                    f"Path {resolved_path} is not under workdir {resolved_workdir}"
-                )
-            else:
-                logger.error(
-                    f"Path {resolved_path} is not under workdir {resolved_workdir} for task_id: {tasks_id}"
-                )
             import getpass
 
-            username = getpass.getuser()
-            relative_path = Path(username) / str(file_stack_id)
-            absolute_dir = Path(context.config.workdir) / relative_path
-            absolute_dir.mkdir(parents=True, exist_ok=True)
-            shutil.copy(source_path, absolute_dir)
-            relative_path = relative_path / source_path.name
+            relative_path = Path(getpass.getuser()) / str(file_stack_id) / source_path.name
+            local_path = resolved_workdir / relative_path
+            try:
+                local_path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(source_path, local_path.parent)
+            except OSError as exc:
+                logger.error("%sFailed to copy %s to %s: %s", task_prefix, source_path, local_path, exc)
+                raise
+            logger.debug("%sCopied %s into workdir as %s", task_prefix, resolved_path, relative_path)
+
+        try:
+            size_bytes = local_path.stat().st_size
+            checksum_sha256 = hash_file(local_path)
+        except OSError as exc:
+            logger.error("%sFailed to read %s: %s", task_prefix, local_path, exc)
+            raise
 
         file_instance = FileInstance(
             path=str(relative_path),
             resource=Resource(value=transfer_resource_name(context.config.resource)),
             created_at=datetime.now(),
-            size_bytes=source_path.stat().st_size if source_path.exists() else None,
-            checksum_sha256=hash_file(source_path) if source_path.exists() else None,
+            size_bytes=size_bytes,
+            checksum_sha256=checksum_sha256,
         )
         return file_instance

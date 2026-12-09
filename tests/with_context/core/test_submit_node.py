@@ -129,6 +129,69 @@ async def test_generated_script_preserves_allocation_and_original_parameters(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("saved_as", ["template", "resource_rule"])
+async def test_saved_extra_sbatch_option_is_written_once(
+    tmp_path, monkeypatch, domain_bridge, server_storage, saved_as
+):
+    from server.resource_assignment import resolve_resource_assignment
+    from server.routes import input_template_routes, resource_assignment
+
+    configure(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        "simstack.core.submit_node.subprocess.Popen",
+        lambda *args, **kwargs: completed_submission(stdout="12345\n"),
+    )
+    option = "--gres=scratch:100"
+    slurm = {"nodes": 2, "extra_options": [option]}
+    http = domain_bridge.http
+
+    if saved_as == "template":
+        domain_bridge.app.include_router(input_template_routes.router)
+        await domain_bridge.register(input_template_routes.NodeTemplate)
+        template_parameters = {
+            "resource": {"value": "test"},
+            "queue": "slurm-queue",
+            "slurm_parameters": slurm,
+        }
+        saved = await http.post(
+            "/node_template",
+            json={
+                "node_mapping": "tests:parent",
+                "name": "SBATCH template",
+                "inputs": "{}",
+                "parameters": json.dumps(template_parameters),
+            },
+        )
+        saved.raise_for_status()
+        reloaded = await http.get(f"/node_template/{saved.json()['id']}")
+        reloaded.raise_for_status()
+        parameters = Parameters.model_validate_json(reloaded.json()["parameters"])
+    else:
+        domain_bridge.app.include_router(resource_assignment.router)
+        rule = {
+            "regex_pattern": "parent",
+            "resource_str": "test",
+            "queue": "slurm-queue",
+            "slurm_parameters": slurm,
+        }
+        saved = await http.put("/resource_assignment_rule", json={"rules": [rule]})
+        saved.raise_for_status()
+        reloaded = await http.get("/resource_assignment_rule")
+        reloaded.raise_for_status()
+        assert reloaded.json()["rules"][0]["slurm_parameters"]["extra_options"] == [option]
+        resolution = await resolve_resource_assignment(
+            server_storage, call_path="parent", base_parameters=Parameters()
+        )
+        parameters = resolution.parameters
+
+    assert parameters.slurm_parameters.extra_options == [option]
+    entry = await claimed_task(server_storage, "parent", parameters)
+    assert await submit_node(entry)
+    script = context.config.workdir / entry.name / str(entry.id) / "slurm_script.sh"
+    assert script.read_text().splitlines().count(f"#SBATCH {option}") == 1
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("export", [None, "ALL", "NONE", "NIL", "CUSTOM_SETTING"])
 async def test_restricted_slurm_export_preserves_launcher_identity(
     tmp_path, monkeypatch, server_storage, export, bash

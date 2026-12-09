@@ -242,6 +242,57 @@ def test_local_file_snapshot_survives_source_changes_until_publication(tmp_path,
     assert value.content is None and value.in_memory is False
 
 
+@pytest.mark.parametrize("in_memory", [False, True])
+def test_staged_scratch_file_can_be_published_and_retrieved_after_source_removal(
+    tmp_path, monkeypatch, object_http, in_memory
+):
+    workdir = tmp_path / "work"
+    workdir.mkdir()
+    configure_context(workdir, monkeypatch)
+    from simstack.core.context import context
+
+    context.server.requests.authorization = "user"
+    source = tmp_path / "control"
+    data = b"$coord\n"
+    source.write_bytes(data)
+    value = FileStack.from_local_file(source, in_memory=in_memory)
+    staged_path = workdir / value.locations[0].path
+    assert staged_path.name == source.name
+    assert staged_path.read_bytes() == data
+    source.unlink()
+
+    url, received = object_http
+    client = ObjectFileClient(
+        server_url="https://api.test", runner_token="test", object_api_prefix="/files/objects"
+    )
+    snapshot = FileInstance(
+        path="key", resource="__s3__", created_at=datetime.now(), location_type="s3",
+        bucket="bucket", object_key="key", size_bytes=len(data),
+        checksum_sha256=hashlib.sha256(data).hexdigest(),
+    )
+
+    def request(method, endpoint, payload=None, **kwargs):
+        if (method, endpoint) == ("POST", "/files/objects/prepare"):
+            assert payload["name"] == source.name
+            assert payload["checksum_sha256"] == snapshot.checksum_sha256
+            return {"upload_id": "upload", "upload_url": url, "upload_headers": {}}
+        if (method, endpoint) == ("POST", "/files/objects/upload/complete"):
+            return {"locations": [snapshot.model_dump()]}
+        assert (method, endpoint) == ("GET", f"/files/objects/{value.id}/download?object_key=key")
+        return {"download_url": url, "size_bytes": len(data), "checksum_sha256": snapshot.checksum_sha256}
+
+    monkeypatch.setattr(client, "_json_request", request)
+    monkeypatch.setattr(ObjectFileClient, "for_api", lambda requests: client)
+    value.ensure_uploaded(client=client)
+    assert received["body"] == data
+    assert [location.location_type for location in value.locations] == ["s3"]
+    staged_path.unlink(missing_ok=True)
+    target = value.get(tmp_path / "retrieved")
+    assert target.name == source.name
+    assert target.read_bytes() == data
+    assert received["gets"] == 1
+
+
 @pytest.mark.parametrize("constructor", ["default_local", "secure_local", "string"])
 def test_snapshot_materializes_independent_copy_in_requested_directory(tmp_path, monkeypatch, constructor):
     configure_context(tmp_path, monkeypatch)

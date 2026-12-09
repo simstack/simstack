@@ -43,6 +43,35 @@ def test_absence_bad_output_and_nonzero_never_invent_timeout(monkeypatch, stdout
         lambda *args, **kwargs: SimpleNamespace(returncode=returncode, stdout=stdout, stderr=stderr))
     assert observe_job("12345")["kind"] == "unknown"
 
+
+@pytest.mark.parametrize("queue,accounting,job_absent", [
+    ((0, "", ""), (0, "", ""), True),
+    ((1, "", "controller unavailable"), (0, "", ""), False),
+    ((0, "", ""), (1, "", "accounting unavailable"), False),
+    ((0, "42|TIMEOUT|TO|work|user|2:00|node01|TimeLimit", ""), (0, "", ""), False),
+])
+def test_absence_requires_two_successful_queries_without_a_job_record(monkeypatch, queue, accounting, job_absent):
+    def run(command, **kwargs):
+        returncode, stdout, stderr = queue if command[0] == "squeue" else accounting
+        return SimpleNamespace(returncode=returncode, stdout=stdout, stderr=stderr)
+
+    monkeypatch.setattr("simstack.util.slurm_observation.subprocess.run", run)
+    result = observe_job("42", restart_count=1)
+    assert result["kind"] == "unknown"
+    assert result["job_absent"] is job_absent
+
+
+def test_older_accounting_incarnation_does_not_count_as_current_record(monkeypatch):
+    def run(command, **kwargs):
+        stdout = "42|TIMEOUT|1:0|Unknown|TimeLimit|0" if command[0] == "sacct" else ""
+        return SimpleNamespace(returncode=0, stdout=stdout, stderr="")
+
+    monkeypatch.setattr("simstack.util.slurm_observation.subprocess.run", run)
+    result = observe_job("42", restart_count=1)
+    assert result["kind"] == "unknown"
+    assert result["job_absent"] is True
+
+
 def test_invalid_scheduler_job_id_is_not_interpreted_as_a_shell_command():
     with pytest.raises(ValueError, match="job identity"):
         observe_job("42; touch /tmp/should-not-exist")

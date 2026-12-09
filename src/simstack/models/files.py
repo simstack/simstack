@@ -164,64 +164,79 @@ class FileStack(Model):
         :return: A FileStack object containing FileInstances for the file.
         :rtype: FileStack
         """
+        from simstack.core.task_id import get_task_id
+
         # TODO make a second version where a unique directory is already there
         source_path = path if isinstance(path, Path) else Path(path)
+        active_task_id = task_id or get_task_id()
+        task_prefix = f"task_id: {active_task_id} " if active_task_id else ""
 
-        # Check if the source exists
-        if not source_path.exists():
-            logger.error(f"Source file not found: {source_path}")
-            raise FileNotFoundError(f"Source file not found: {source_path}")
-
-        # Check if it's a file (not a directory)
-        if not source_path.is_file():
-            logger.error(f"Source file {path} is not a file")
-            raise ValueError(f"Source file is not a file: {path}")
-
-        # Check read permission using os.access
-        if not os.access(path, os.R_OK):
-            logger.error(f"No read permission for file: {path}")
-            raise ValueError(f"No read permission for file: {path}")
+        try:
+            if not source_path.exists():
+                raise FileNotFoundError(f"Source file not found: {source_path}")
+            if not source_path.is_file():
+                raise ValueError(f"Source file is not a file: {path}")
+            if not os.access(source_path, os.R_OK):
+                raise ValueError(f"No read permission for file: {path}")
+        except (OSError, ValueError) as exc:
+            logger.error("%sFailed to read %s: %s", task_prefix, source_path, exc)
+            raise
 
         try:
             from simstack.core.context import context
             config = context.config
         except (RuntimeError, AttributeError):
             config = None
+        workdir = getattr(config, "workdir", None)
         staging_directory = None
         if in_memory:
             import atexit
             import shutil
             import tempfile
 
-            parent = (Path(config.workdir) / "file-staging"
-                      if config is not None and getattr(config, "workdir", None) is not None else None)
-            if parent is not None:
-                parent.mkdir(parents=True, exist_ok=True)
-            staging_directory = tempfile.mkdtemp(prefix="simstack-file-", dir=parent)
+            parent = Path(workdir) / "file-staging" if workdir is not None else None
+            try:
+                if parent is not None:
+                    parent.mkdir(parents=True, exist_ok=True)
+                staging_directory = tempfile.mkdtemp(prefix="simstack-file-", dir=parent)
+                snapshot = Path(staging_directory) / source_path.name
+                shutil.copyfile(source_path, snapshot)
+            except OSError as exc:
+                if staging_directory is not None:
+                    shutil.rmtree(staging_directory, ignore_errors=True)
+                logger.error("%sFailed to copy %s into staging: %s", task_prefix, source_path, exc)
+                raise
             atexit.register(shutil.rmtree, staging_directory, ignore_errors=True)
-            snapshot = Path(staging_directory) / source_path.name
-            shutil.copyfile(source_path, snapshot)
+            logger.debug("%sStaged %s as %s", task_prefix, source_path, snapshot)
             source_path = snapshot
+
+        use_local_instance = staging_directory is None and workdir is not None
+        try:
+            size_bytes = source_path.stat().st_size
+            checksum = hash_file(source_path) if is_hashable or not use_local_instance else None
+        except OSError as exc:
+            logger.error("%sFailed to read %s: %s", task_prefix, source_path, exc)
+            raise
 
         file_stack = cls(
             name=source_path.name,
             in_memory=False,
             content=None,
             is_hashable=is_hashable,
-            size=source_path.stat().st_size,
-            hash=hash_file(source_path) if is_hashable else None,
+            size=size_bytes,
+            hash=checksum if is_hashable else None,
         )
         if staging_directory is not None:
             object.__setattr__(file_stack, "_staging_directory", staging_directory)
-        if staging_directory is None and config is not None and getattr(config, "workdir", None) is not None:
+        if use_local_instance:
             location = FileInstance.from_local_file(
                 path=source_path, file_stack_id=file_stack.id,
-                make_copy=not secure_source)
+                make_copy=not secure_source, tasks_id=task_id)
         else:
             location = FileInstance(
                 path=str(source_path.resolve()), resource="__pending__",
                 created_at=datetime.now(), size_bytes=file_stack.size,
-                checksum_sha256=hash_file(source_path))
+                checksum_sha256=checksum)
         file_stack.locations.append(location)
         return file_stack
 
