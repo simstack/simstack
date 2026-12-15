@@ -53,8 +53,10 @@ exclude_patterns = ['_build', 'Thumbs.db', '.DS_Store']
 html_theme = 'sphinx_rtd_theme'
 
 # Shown at the top of every page: this branch is the frozen SimStack 1 documentation.
+# Don't use "warning" here: Read the Docs strips a warning box that comes first on a page.
 rst_prolog = """
-.. warning::
+.. admonition:: Legacy documentation: SimStack 1
+   :class: attention
 
    This is the documentation for **SimStack 1**, the desktop client with WaNos.
    SimStack 1 is no longer developed. For the current version, SimStack II, see the
