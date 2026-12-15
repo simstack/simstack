@@ -79,6 +79,9 @@ and recorded execution settings.
   events for ordinary accounts. Administrators instead see **Server**,
   which contains the last 100 lines from the Server process log.
 
+To replot a line or scatter chart in Grace, choose **Export** →
+**Download data (.xvg)**. See :ref:`chart_artifacts` for an example.
+
 Datasets
 --------
 

@@ -13,6 +13,7 @@ Build workflow nodes, publish scientific values and configure execution resource
    lists
    array_lists
    tables
+   charts
    files
    resource_config
    mass_runner
