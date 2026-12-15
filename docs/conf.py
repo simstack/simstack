@@ -52,6 +52,16 @@ exclude_patterns = ['_build', 'Thumbs.db', '.DS_Store']
 #
 html_theme = 'sphinx_rtd_theme'
 
+# Shown at the top of every page: this branch is the frozen SimStack 1 documentation.
+rst_prolog = """
+.. warning::
+
+   This is the documentation for **SimStack 1**, the desktop client with WaNos.
+   SimStack 1 is no longer developed. For the current version, SimStack II, see the
+   `latest documentation <https://simstack.readthedocs.io/en/latest/>`_ and
+   `www.simstack.de <https://www.simstack.de>`_.
+"""
+
 # The name of an image file (relative to this directory) to place at the top
 # of the sidebar.
 html_logo = 'assets/Simstack_logo.png'
