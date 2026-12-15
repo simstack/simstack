@@ -10,6 +10,8 @@ from simstack.models import simstack_model
 class AGChartSeriesBase(EmbeddedModel):
     """Base class for AG-Charts series configuration."""
 
+    id: Optional[str] = None
+    label: Optional[Dict[str, Any]] = None
     type: str = Field(..., description="Chart series type")
     xKey: str = Field(..., description="Key for x-axis data")
     yKey: str = Field(..., description="Key for y-axis data")
@@ -58,6 +60,8 @@ class AGBarSeriesConfig(AGChartSeriesBase):
 class AGRangeBarSeriesConfig(EmbeddedModel):
     """AG-Charts range-bar series configuration."""
 
+    id: Optional[str] = None
+    label: Optional[Dict[str, Any]] = None
     type: Literal["range-bar"] = "range-bar"
     xKey: str = Field(..., description="Key for x-axis data")
     yLowKey: str = Field(..., description="Key for low range value")
@@ -103,6 +107,7 @@ class AGAreaSeriesConfig(AGChartSeriesBase):
     """AG-Charts area series configuration."""
 
     type: Literal["area"] = "area"
+    lineDash: Optional[List[float]] = None
     fill: Optional[str] = Field(default=None, description="Area fill color")
     fillOpacity: Optional[float] = Field(default=0.8, description="Area fill opacity")
     stroke: Optional[str] = Field(default=None, description="Area stroke color")
@@ -119,6 +124,7 @@ class AGScatterSeriesConfig(AGChartSeriesBase):
     """AG-Charts scatter series configuration."""
 
     type: Literal["scatter"] = "scatter"
+    strokeWidth: Optional[float] = None
     fill: Optional[str] = Field(default=None, description="Marker fill color")
     stroke: Optional[str] = Field(default=None, description="Marker stroke color")
     marker: Optional[Dict[str, Any]] = Field(
@@ -309,6 +315,9 @@ class ChartArtifactModel(Model):
     __simstack_artifact_kind__: ClassVar[str] = "chart"
 
     parent_id: Optional[ObjectId] = None
+    visual_overrides: Optional[Dict[str, Any]] = Field(
+        default=None, description="Explicit chart and series edits, separate from the node's chart configuration."
+    )
 
     # Chart data
     data: List[Dict[str, Any]] = Field(default_factory=list, description="Chart data")

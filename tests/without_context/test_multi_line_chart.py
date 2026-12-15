@@ -97,3 +97,20 @@ def build_chart(arg):
 def test_make_multi_line_chart_requires_axis_keys():
     with pytest.raises(ValueError, match="x_key and y_key"):
         make_multi_line_chart(_artifacts())
+
+
+def test_chart_edits_round_trip_separately_from_node_styles():
+    series_id = "$energy.1"
+    marker = {"enabled": False, "shape": "star", "size": 0, "fill": "#ff0000", "stroke": "#110000"}
+    series = {"type": "line", "xKey": "x", "yKey": "energy", "id": series_id,
+              "stroke": "#ff0000", "strokeWidth": 0, "lineDash": [3, 1, 2, 1],
+              "marker": marker, "label": {"enabled": False, "fontSize": 10}}
+    chart = ChartArtifactModel.model_validate_doc({"title": {"text": "Samples"}, "series": [series]})
+    assert chart.visual_overrides is None
+    chart.visual_overrides = {"legendEnabled": False, "seriesStyleOverridesById": {
+        series_id: {"stroke": "#00ff00", "markerSize": 0}}}
+
+    restored = ChartArtifactModel.model_validate_doc(chart.model_dump_doc())
+
+    assert restored.visual_overrides == chart.visual_overrides
+    assert restored.series[0].model_dump(include=set(series)) == series
