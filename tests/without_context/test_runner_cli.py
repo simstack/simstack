@@ -52,15 +52,11 @@ async def test_async_main_uses_server_catalogue_without_local_registration(
             detach,
             no_pull,
             is_default,
-            with_file_transfer=True,
-            with_jobs=True,
         ):
             captured["resource"] = resource
             captured["detach"] = detach
             captured["no_pull"] = no_pull
             captured["is_default"] = is_default
-            captured["with_file_transfer"] = with_file_transfer
-            captured["with_jobs"] = with_jobs
 
         async def run_nodes_for_resource(self, polling_interval, *_args, timeout=None):
             captured["polling_interval"] = polling_interval
@@ -76,65 +72,21 @@ async def test_async_main_uses_server_catalogue_without_local_registration(
         polling_interval=5,
         timeout=None,
         config="simstack.toml",
-        file_transfer=False,
-        jobs=True,
     )
 
     await runner.async_main(args)
 
     assert captured["is_default"] is False
     assert captured["resource"] == "docker"
-    assert captured["with_jobs"] is True
-    assert captured["with_file_transfer"] is False
-
-
-@pytest.mark.asyncio
-async def test_async_main_passes_with_jobs_false(monkeypatch):
-    captured: dict[str, object] = {}
-
-    class DummyContext:
-        def __init__(self):
-            self.config = SimpleNamespace(resource="cloud")
-
-        async def initialize(self, **kwargs):
-            self.config = SimpleNamespace(resource=kwargs.get("resource"))
-
-    class DummyRunnerManager:
-        def __init__(
-            self,
-            resource,
-            *,
-            detach,
-            no_pull,
-            is_default,
-            with_file_transfer=True,
-            with_jobs=True,
-        ):
-            captured["resource"] = resource
-            captured["with_file_transfer"] = with_file_transfer
-            captured["with_jobs"] = with_jobs
-            captured["no_pull"] = no_pull
-
-        async def run_nodes_for_resource(self, polling_interval, *_args, timeout=None):
-            captured["polling_interval"] = polling_interval
-
-    monkeypatch.setattr(runner, "context", DummyContext())
-    monkeypatch.setattr(runner, "RunnerManager", DummyRunnerManager)
-
-    args = SimpleNamespace(
-        resource="cloud",
-        detach=True,
-        pull=False,
-        polling_interval=20,
-        timeout=None,
-        config="simstack.toml",
-        file_transfer=True,
-        jobs=False,
-    )
-
-    await runner.async_main(args)
-
-    assert captured["with_jobs"] is False
-    assert captured["with_file_transfer"] is True
     assert captured["no_pull"] is True
-    assert captured["resource"] == "cloud"
+
+
+@pytest.mark.parametrize("flag", ["--file-transfer", "--jobs"])
+def test_runner_rejects_retired_sidecar_options(monkeypatch, flag):
+    monkeypatch.setattr("sys.argv", ["simstack_runner", flag, "false"])
+    start = AsyncMock()
+    monkeypatch.setattr(runner, "async_main", start)
+    with pytest.raises(SystemExit) as error:
+        runner.runner_main()
+    assert error.value.code == 2
+    start.assert_not_awaited()

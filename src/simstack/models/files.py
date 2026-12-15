@@ -18,8 +18,7 @@ from simstack.models.file_instance import FileInstance
 from simstack.models.parameters import Resource
 from simstack.util.file_transfer_client import (
     FileTransferClient,
-    FileTransferTimeout,
-    first_available_remote_location,
+    FileTransferError,
     path_for_file_instance,
     transfer_resource_name,
 )
@@ -58,7 +57,7 @@ class FileStack(Model):
                 add(alias)
             return list(dict.fromkeys(tuple(path) for path in paths))
         schema["x-simstack-file-fields"] = {
-            name: field_paths(name) for name in ("content", "in_memory")
+            name: field_paths(name) for name in ("content", "in_memory", "locations")
         }
         wire_names = scientific_field_names(cls)
         schema["x-simstack-file-storage-fields"] = {
@@ -250,6 +249,18 @@ class FileStack(Model):
         with self._publication_lock():
             return self._ensure_uploaded(client=client)
 
+    def _snapshot(self) -> FileInstance | None:
+        return next((value for value in self.locations
+                     if value.location_type == "s3" and value.status == "available"
+                     and value.object_key), None)
+
+    @staticmethod
+    def _uploaded_location(uploaded) -> FileInstance:
+        location = FileInstance.model_validate(uploaded)
+        if location.location_type != "s3" or not location.object_key or location.status != "available":
+            raise FileTransferError("Publication did not register an available S3 object")
+        return location
+
     def _ensure_uploaded(self, *, client=None):
         copy_source = getattr(self, "_copy_source_file_id", None)
         if copy_source is not None:
@@ -257,11 +268,10 @@ class FileStack(Model):
             if client is None:
                 client = ObjectFileClient.from_context()
             uploaded = client.copy_file(self, copy_source)
-            self.locations = [FileInstance.model_validate(uploaded)]
+            self.locations = [self._uploaded_location(uploaded)]
             object.__delattr__(self, "_copy_source_file_id")
             return
-        if any(location.location_type == "s3" and location.status == "available"
-               for location in self.locations):
+        if self._snapshot() is not None:
             return
         from simstack.core.context import context
         from simstack.util.object_transfer import ObjectFileClient
@@ -270,7 +280,12 @@ class FileStack(Model):
         runner_upload = client.object_api_prefix == "/runner/objects"
         resource = Resource(value=transfer_resource_name(context.config.resource)) if runner_upload else None
         for location in self.locations:
-            if location.location_type != "local_path":
+            if (location.location_type != "local_path" or location.status != "available"
+                    or location.is_cached):
+                continue
+            # Only staged bytes or a source on this resource can start a publication.
+            source = transfer_resource_name(location.resource)
+            if source != "__pending__" and source != transfer_resource_name(context.config.resource):
                 continue
             path = Path(location.path)
             if not path.is_absolute():
@@ -278,10 +293,10 @@ class FileStack(Model):
             if not path.is_file():
                 continue
             # API metadata + direct S3 transfer; no content enters a DB write.
-            uploaded = client.publish(self, path)
-            if runner_upload and transfer_resource_name(location.resource) == "__pending__":
+            uploaded = self._uploaded_location(client.publish(self, path))
+            if runner_upload and source == "__pending__":
                 location.resource = resource
-            self.locations.append(FileInstance.model_validate(uploaded))
+            self.locations.append(uploaded)
             if not runner_upload:
                 self.locations = [value for value in self.locations if value.location_type == "s3"]
             staged = getattr(self, "_staging_directory", None)
@@ -346,9 +361,6 @@ class FileStack(Model):
         :param copy_local_source: Also stage an unpublished local source in the requested directory.
         """
 
-        # select the best instance
-        # first search for an instance with "in_memory" set to True
-
         explicit_destination = local_dir is not None
         if local_dir is None:
             local_dir = Path.cwd()
@@ -373,21 +385,18 @@ class FileStack(Model):
                 requests = context.server.requests
             except RuntimeError:
                 requests = None
+        snapshot = self._snapshot()
         if requests is not None and requests.authorization in {"user", "local"}:
             from simstack.util.object_transfer import ObjectFileClient
             target = local_dir / (Path(self.name).name if self.name else str(self.id))
-            snapshot = next((value for value in self.locations
-                if value.location_type == "s3" and value.status == "available"), None)
             return ObjectFileClient.for_api(requests).materialize_user_file(
                 getattr(self, "_copy_source_file_id", self.id), target,
                 object_key=snapshot.object_key if snapshot else None)
 
         local_resource_name = transfer_resource_name(local_resource)
         local_transfer_resource = Resource(value=local_resource_name)
-        snapshot = next((value for value in self.locations
-            if value.location_type == "s3" and value.status == "available"), None)
 
-        # If in-memory instance not found or decompression failed, try finding instance on same resource
+        # Local working files and verified cache hits require no network call.
         for instance in self.locations:
             if (instance.location_type != "local_path"
                     or transfer_resource_name(instance.resource) != local_resource_name
@@ -441,20 +450,14 @@ class FileStack(Model):
                 instance.last_accessed_at = datetime.now()
                 return path
 
-        remote_instance = next((location for location in self.locations
-            if location.location_type == "s3" and location.status == "available"), None)
-        if remote_instance is None:
-            remote_instance = first_available_remote_location(self.locations, local_transfer_resource)
-        if remote_instance is None:
-            logger.error("No suitable file instance found for copying.")
+        if snapshot is None:
             raise ValueError(
-                f"FileStack {self.id} {self.name} is unavailable: no accessible file instance for resource {local_transfer_resource}."
+                f"FileStack {self.id} has no local source on {local_transfer_resource} "
+                "and no available S3 object."
             )
 
         local_dir.mkdir(parents=True, exist_ok=True)
-        return self._get_via_server_transfer(
-            remote_instance, local_transfer_resource, local_dir
-        )
+        return self._get_via_server_transfer(snapshot, local_transfer_resource, local_dir)
 
     def _get_via_server_transfer(
         self,
@@ -464,41 +467,25 @@ class FileStack(Model):
     ) -> Path:
         from simstack.core.context import context
 
+        if remote_instance.location_type != "s3" or not remote_instance.object_key:
+            raise FileTransferError("Runner downloads require an S3 snapshot")
         client = FileTransferClient.from_context(required=True)
         assert client is not None
 
         transfer = client.create_transfer(
             file_stack_id=str(getattr(self, "_copy_source_file_id", self.id)),
-            source_file_instance_id=getattr(remote_instance, "id", None),
-            source_resource_name=transfer_resource_name(remote_instance.resource),
+            source_object_key=remote_instance.object_key,
             target_resource_name=transfer_resource_name(local_resource),
-            **({"source_object_key": remote_instance.object_key}
-               if remote_instance.location_type == "s3" else {}),
         )
         transfer_id = str(transfer["transfer_id"])
         logger.info(
-            "Created FileStack transfer %s for file_stack=%s from resource=%s to resource=%s",
+            "Created FileStack transfer %s for file_stack=%s to resource=%s",
             transfer_id,
             self.id,
-            transfer_resource_name(remote_instance.resource),
             transfer_resource_name(local_resource),
         )
 
-        try:
-            client.wait_until_uploaded(transfer_id)
-        except FileTransferTimeout as exc:
-            try:
-                client.fail_transfer(
-                    transfer_id,
-                    error_message=str(exc),
-                    error_code="SOURCE_RUNNER_UNAVAILABLE",
-                )
-            except Exception:
-                logger.warning(
-                    "Failed to report failed FileStack transfer %s", transfer_id
-                )
-            raise
-        target_path = local_dir / (self.name or Path(str(remote_instance.path)).name)
+        target_path = local_dir / (Path(self.name).name if self.name else str(self.id))
         if target_path.is_symlink():
             raise FileExistsError(f"File {target_path} already exists.")
         from simstack.runner_runtime.file_cache import pin_cached_file

@@ -72,7 +72,7 @@ async def domain_bridge(monkeypatch, tmp_path):
         from server.runner_auth import get_current_runner_context
         app.include_router(object_files.router)
         app.include_router(file_transfers.router)
-        bridge.auth.scopes.update({"files:upload", "files:download", "file:status", "file:download", "file:complete"})
+        bridge.auth.scopes.update({"files:upload", "file:status", "file:download", "file:complete"})
         app.dependency_overrides[get_current_runner_context] = lambda: bridge.auth
         object_generator = None
 

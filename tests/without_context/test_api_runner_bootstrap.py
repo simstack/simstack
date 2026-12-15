@@ -115,26 +115,25 @@ async def test_initial_control_failure_stays_paused_and_retries(tmp_path, monkey
         async def execute(self):
             pass
 
-    for name in ("RunnerStatusService", "RunnerCleanupService", "StopCheckService", "FileTransferService"):
+    for name in ("NodeExecutionService", "RunnerStatusService", "RunnerCleanupService",
+                 "StopCheckService", "SlurmStatusService"):
         monkeypatch.setattr(runner_manager, name, Idle)
-    manager = runner_manager.RunnerManager("test", with_jobs=False, no_pull=True)
+    manager = runner_manager.RunnerManager("test", no_pull=True)
     calls = []
     async def json(method, path, body=None):
         assert manager._claiming_paused.is_set()
         calls.append(path)
         if len(calls) == 1:
             raise RunnerAPIError("temporary first-request outage")
-        manager._services[0]._stop_event.set()
+        control_service._stop_event.set()
         asyncio.get_running_loop().call_soon(manager._shutdown_event.set)
         return {"paused": False, "commands": []}
     from simstack.server_api import ServerAPI
     monkeypatch.setattr(runner_control_service, "context", SimpleNamespace(server=ServerAPI(SimpleNamespace(json=json))))
     original = runner_control_service.RunnerControlService
-    def control(active):
-        service = original(active)
-        service._interval = 0
-        return service
-    monkeypatch.setattr(runner_control_service, "RunnerControlService", control)
+    control_service = original(manager)
+    control_service._interval = 0
+    monkeypatch.setattr(runner_control_service, "RunnerControlService", lambda active: control_service)
     await asyncio.wait_for(manager.run_nodes_for_resource(), 3)
     assert calls == ["/runner/control", "/runner/control"]
     assert not manager._claiming_paused.is_set()

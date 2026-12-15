@@ -106,8 +106,6 @@ async def test_runner(
             "false",
             "--pull",
             "false",
-            "--file-transfer",
-            "false",
         ]
         process_environment = runner_environment()
         for key in ("SIMSTACK_API_TEST_MONGO", "SIMSTACK_TEST_DB_CONNECTION_STRING", "SIMSTACK_TEST_DB"):

@@ -411,8 +411,11 @@ def test_get_remote_instance_uses_token_transfer_client(
     payload = b"remote payload"
 
     remote_instance = FileInstance(
-        path="remote/job/output.txt",
-        resource=Resource(value="remote"),
+        path="key",
+        resource=Resource(value="__s3__"),
+        location_type="s3",
+        object_key="key",
+        bucket="test-bucket",
         created_at=datetime.now(),
         size_bytes=len(payload),
         checksum_sha256="remote-checksum",
@@ -429,10 +432,6 @@ def test_get_remote_instance_uses_token_transfer_client(
         def create_transfer(self, **kwargs):
             self.created = kwargs
             return {"transfer_id": "transfer-1"}
-
-        def wait_until_uploaded(self, transfer_id):
-            assert transfer_id == "transfer-1"
-            return {"status": "uploaded"}
 
         def download_file(self, transfer_id, target_path):
             assert transfer_id == "transfer-1"
@@ -464,8 +463,7 @@ def test_get_remote_instance_uses_token_transfer_client(
     assert result_path.read_bytes() == payload
     assert fake_client.created == {
         "file_stack_id": str(file_stack.id),
-        "source_file_instance_id": remote_instance.id,
-        "source_resource_name": "remote",
+        "source_object_key": "key",
         "target_resource_name": str(context.config.resource),
     }
     assert fake_client.completed == {
@@ -500,8 +498,11 @@ def test_get_remote_instance_resolves_self_target_from_runner_token(
     payload = b"remote payload"
 
     remote_instance = FileInstance(
-        path="remote/job/output.txt",
-        resource=Resource(value="remote"),
+        path="key",
+        resource=Resource(value="__s3__"),
+        location_type="s3",
+        object_key="key",
+        bucket="test-bucket",
         created_at=datetime.now(),
         size_bytes=len(payload),
         checksum_sha256="remote-checksum",
@@ -518,10 +519,6 @@ def test_get_remote_instance_resolves_self_target_from_runner_token(
         def create_transfer(self, **kwargs):
             self.created = kwargs
             return {"transfer_id": "transfer-1"}
-
-        def wait_until_uploaded(self, transfer_id):
-            assert transfer_id == "transfer-1"
-            return {"status": "uploaded"}
 
         def download_file(self, transfer_id, target_path):
             assert transfer_id == "transfer-1"
@@ -581,14 +578,11 @@ async def test_runner_cleanup_deletes_expired_cached_file(setup_test_env, server
         is_cached=True,
         status="available",
     )
-    file_stack = await server_storage.save(
-        FileStack(
-            name="result.dat",
-            in_memory=False,
-            is_hashable=False,
-            locations=[cached_instance],
-        )
+    file_stack = await context.server.values.publish_value(
+        FileStack.from_local_file(cached_path)
     )
+    file_stack.locations.append(cached_instance)
+    await server_storage.save(file_stack)
 
     service = RunnerCleanupService(context.config.resource, interval=300)
     await service._cleanup_file_cache()
@@ -596,7 +590,8 @@ async def test_runner_cleanup_deletes_expired_cached_file(setup_test_env, server
     updated = await context.server.values.get_value(FileStack, file_stack.id)
     assert updated is not None
     assert not cached_path.exists()
-    assert updated.locations[0].status == "deleted"
+    assert any(location.location_type == "s3" and location.status == "available" for location in updated.locations)
+    assert next(location for location in updated.locations if location.id == cached_instance.id).status == "deleted"
 
 
 def test_str_representation(file_stack):

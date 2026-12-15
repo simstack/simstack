@@ -12,7 +12,7 @@ from simstack.models.files import FileStack
 from simstack.models.file_instance import FileInstance
 from simstack.models.parameters import Resource
 from simstack.util.object_transfer import upload_object, download_object, ObjectFileClient
-from simstack.util.file_transfer_client import FileTransferError
+from simstack.util.file_transfer_client import FileTransferClient, FileTransferError
 
 
 @pytest.fixture
@@ -166,7 +166,6 @@ def test_runner_reuses_verified_snapshot_in_requested_directory(tmp_path, monkey
     value = FileStack(name="sample.bin", locations=[snapshot])
     fresh = value.model_copy(deep=True)
     client = SimpleNamespace(create_transfer=lambda **kw: {"transfer_id": "t"},
-                             wait_until_uploaded=lambda identity: None,
                              download_file=lambda identity, path: download_object(ticket, path),
                              complete_transfer=lambda **kw: {"file_instance_id": "cached"})
     monkeypatch.setattr("simstack.models.files.FileTransferClient.from_context", lambda **kw: client)
@@ -177,6 +176,102 @@ def test_runner_reuses_verified_snapshot_in_requested_directory(tmp_path, monkey
     assert value.get(copied.parent) == copied
     assert copied.read_bytes() == target.read_bytes() == storage["body"]
     assert storage["gets"] == 1
+
+
+def test_file_schema_exposes_all_location_paths_for_server_validation():
+    from pydantic import AliasChoices, AliasPath, Field
+
+    class AliasedFile(FileStack):
+        locations: list[FileInstance] = Field(
+            default_factory=list,
+            validation_alias=AliasChoices("copies", AliasPath("storage", "items")),
+            serialization_alias="instances",
+        )
+
+    schema = AliasedFile.model_json_schema()
+    assert {tuple(path) for path in schema["x-simstack-file-fields"]["locations"]} == {
+        ("locations",), ("copies",), ("storage", "items"), ("instances",),
+    }
+
+
+@pytest.mark.parametrize("kind", ["remote", "unavailable", "missing_key"])
+def test_runner_cannot_request_upload_of_another_runners_file(tmp_path, monkeypatch, kind):
+    configure_context(tmp_path, monkeypatch)
+    locations = [FileInstance(path="file", resource="other", created_at=datetime.now())]
+    if kind != "remote":
+        locations.append(FileInstance(
+            path="key", resource="__s3__", created_at=datetime.now(), location_type="s3",
+            object_key=None if kind == "missing_key" else "key",
+            status="deleted" if kind == "unavailable" else "available",
+        ))
+    value = FileStack(name="file", locations=locations)
+    monkeypatch.setattr(FileTransferClient, "from_context",
+                        lambda **kw: pytest.fail("A missing snapshot must not trigger a transfer"))
+    with pytest.raises(ValueError, match="no available S3 object"):
+        value.get(tmp_path / "target")
+
+
+@pytest.mark.parametrize("resource,cached,status", [
+    ("other", False, "available"), ("local", True, "available"), ("local", False, "deleted"),
+])
+def test_publication_never_uses_a_remote_path_or_cache_as_source(tmp_path, monkeypatch, resource, cached, status):
+    configure_context(tmp_path, monkeypatch)
+    (tmp_path / "result").write_bytes(b"unrelated file at same path")
+    value = FileStack(name="result", locations=[
+        FileInstance(path="result", resource=resource, created_at=datetime.now(), status=status, is_cached=cached)
+    ])
+    client = SimpleNamespace(object_api_prefix="/runner/objects",
+                             publish=lambda *_: pytest.fail("Invalid publication source"))
+    with pytest.raises(FileNotFoundError, match="No local source"):
+        value.ensure_uploaded(client=client)
+
+
+def test_failed_registration_preserves_the_local_staging_file(tmp_path, monkeypatch):
+    configure_context(tmp_path, monkeypatch)
+    value = FileStack.from_string("keep me", "file")
+    client = SimpleNamespace(object_api_prefix="/runner/objects",
+                             publish=lambda *_: value.locations[0].model_dump())
+    with pytest.raises(FileTransferError, match="available S3 object"):
+        value.ensure_uploaded(client=client)
+    assert value.get(tmp_path / "retry").read_text() == "keep me"
+
+
+def test_runner_download_calls_only_target_routes(tmp_path, monkeypatch, object_http):
+    configure_context(tmp_path, monkeypatch)
+    url, storage = object_http
+    storage["body"] = b"published"
+    checksum = hashlib.sha256(storage["body"]).hexdigest()
+    value = FileStack(name="result", locations=[
+        FileInstance(path="task/result", resource="other", created_at=datetime.now()),
+        FileInstance(path="key", resource="__s3__", created_at=datetime.now(), location_type="s3",
+                     bucket="bucket", object_key="key", size_bytes=9, checksum_sha256=checksum),
+    ])
+    calls = []
+    client = FileTransferClient(server_url="https://api.test", runner_token="private")
+
+    def request(method, path, payload=None):
+        calls.append((method, path, payload))
+        return {
+            ("POST", "/api/file-transfers"): {"transfer_id": "t"},
+            ("GET", "/api/file-transfers/t/download-url"): {
+                "download_url": url, "size_bytes": 9, "checksum_sha256": checksum,
+            },
+            ("POST", "/api/file-transfers/t/complete"): {"file_instance_id": "cached"},
+        }[method, path]
+
+    monkeypatch.setattr(client, "_json_request", request)
+    monkeypatch.setattr(FileTransferClient, "from_context", lambda **kw: client)
+    assert value.get(tmp_path).read_bytes() == storage["body"]
+    assert calls == [
+        ("POST", "/api/file-transfers", {
+            "file_stack_id": str(value.id), "source_object_key": "key", "target_resource_name": "local",
+        }),
+        ("GET", "/api/file-transfers/t/download-url", None),
+        ("POST", "/api/file-transfers/t/complete", {
+            "target_resource_name": "local", "target_path": "result", "size_bytes": 9, "checksum_sha256": checksum,
+        }),
+    ]
+    assert value.locations[-1].is_cached
 
 
 def test_missing_local_file_falls_back_to_s3(tmp_path, monkeypatch):
@@ -374,7 +469,6 @@ def test_manual_embedded_bytes_are_rejected(payload):
 
 
 def test_expired_download_url_is_refreshed(tmp_path, monkeypatch):
-    from simstack.util.file_transfer_client import FileTransferClient
     import simstack.util.object_transfer as transfers
     client = FileTransferClient(server_url="https://api.test", runner_token="private")
     requested = []

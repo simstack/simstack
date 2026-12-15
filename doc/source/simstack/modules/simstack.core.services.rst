@@ -20,14 +20,6 @@ simstack.core.services.fail\_children module
    :show-inheritance:
    :undoc-members:
 
-simstack.core.services.file\_transfer\_service module
------------------------------------------------------
-
-.. automodule:: simstack.core.services.file_transfer_service
-   :members:
-   :show-inheritance:
-   :undoc-members:
-
 simstack.core.services.node\_execution\_service module
 ------------------------------------------------------
 

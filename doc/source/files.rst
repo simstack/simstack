@@ -6,12 +6,12 @@ SimStack II provides a robust way to handle files within workflows. The core mod
 FileStack
 ---------
 
-A ``FileStack`` records a file’s identity, size, checksum and locations. When a workflow publishes it, the bytes go to S3-compatible object storage and Server saves the metadata in the workspace database.
+A ``FileStack`` records a file’s identity, size, checksum and locations. Server accepts a published file only after registering its object in S3-compatible storage. Runner paths describe working files and caches.
 
 **Key Features:**
 
 * **Local staging:** The default ``from_local_file()`` captures a local copy until publication. With ``in_memory=False``, keep the original path readable until publication completes.
-* **Automatic Transfer:** When a node requires a ``FileStack`` that is not locally available, SimStack automatically handles the transfer.
+* **Automatic transfer:** A Runner can reuse a verified local copy or download the recorded snapshot from S3 using a signed URL. The publishing Runner can be offline.
 * **Hashing:** Supports content-based hashing for verification and caching.
 
 **Usage:**

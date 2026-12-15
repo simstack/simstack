@@ -37,7 +37,6 @@ async def async_main(args: argparse.Namespace) -> bool:
     resource = context.config.resource
     runner_manager = RunnerManager(
         resource, detach=args.detach, no_pull=True, is_default=False,
-        with_file_transfer=args.file_transfer, with_jobs=args.jobs,
     )
     await runner_manager.run_nodes_for_resource(args.polling_interval, 10, timeout=args.timeout)
     return bool(getattr(runner_manager, "_restart_requested", False))
@@ -89,23 +88,6 @@ def runner_main() -> None:
         type=lambda x: (str(x).lower() not in ["false", "0", "no"]),
         default=False,
         help=argparse.SUPPRESS,
-    )
-
-    parser.add_argument(
-        "--file-transfer",
-        type=lambda x: (str(x).lower() not in ["false", "0", "no"]),
-        default=True,
-        help="If true (default), start the FileTransferService. Set to 'false' to skip.",
-    )
-
-    parser.add_argument(
-        "--jobs",
-        type=lambda x: (str(x).lower() not in ["false", "0", "no"]),
-        default=True,
-        help=(
-            "If true (default), start NodeExecutionService and SlurmStatusService. "
-            "Set to 'false' to skip job claiming (file-transfer sidecar)."
-        ),
     )
 
     args = parser.parse_args()

@@ -3,25 +3,15 @@ from __future__ import annotations
 import http.client
 import base64
 import json
-import logging
 import os
-import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Iterable, cast
-from urllib.parse import urlencode, urlparse
-
-from simstack.util.file_hashing import hash_file
-
-logger = logging.getLogger(__name__)
+from typing import Any, Dict, cast
+from urllib.parse import urlparse
 
 
 class FileTransferError(RuntimeError):
     """Raised when the SimStack file transfer API cannot satisfy a request."""
-
-
-class FileTransferTimeout(FileTransferError):
-    """The source did not upload before the target's polling deadline."""
 
 
 @dataclass
@@ -100,43 +90,21 @@ class FileTransferClient:
         self,
         *,
         file_stack_id: str,
-        source_file_instance_id: str | None,
-        source_resource_name: str | None,
+        source_object_key: str,
         target_resource_name: str,
-        request_type: str = "runner_to_runner",
-        source_object_key: str | None = None,
     ) -> Dict[str, Any]:
+        """Request access to the exact published snapshot on this Runner."""
+        if not source_object_key:
+            raise FileTransferError("Runner downloads require an S3 object key")
         return self._json_request(
             "POST",
             "/api/file-transfers",
             {
                 "file_stack_id": file_stack_id,
-                "source_file_instance_id": source_file_instance_id,
-                "source_resource_name": source_resource_name,
+                "source_object_key": source_object_key,
                 "target_resource_name": target_resource_name,
-                "request_type": request_type,
-                **({"source_object_key": source_object_key} if source_object_key else {}),
             },
         )
-
-    def get_transfer(self, transfer_id: str) -> Dict[str, Any]:
-        return self._json_request("GET", f"/api/file-transfers/{transfer_id}")
-
-    def list_transfers(
-        self,
-        *,
-        role: str = "source",
-        status: str | None = "created",
-        limit: int = 20,
-    ) -> list[Dict[str, Any]]:
-        query = {"role": role, "limit": str(limit)}
-        if role == "source":
-            query["supports_snapshot_uploads"] = "true"
-        if status:
-            query["status"] = status
-        response = self._json_request("GET", f"/api/file-transfers?{urlencode(query)}")
-        transfers = response.get("transfers", [])
-        return transfers if isinstance(transfers, list) else []
 
     def fail_transfer(
         self, transfer_id: str, *, error_message: str, error_code: str | None = None
@@ -146,61 +114,6 @@ class FileTransferClient:
             f"/api/file-transfers/{transfer_id}/fail",
             {"error_message": error_message, "error_code": error_code},
         )
-
-    def wait_until_uploaded(
-        self,
-        transfer_id: str,
-        *,
-        timeout_seconds: int | None = None,
-        poll_interval_seconds: float | None = None,
-    ) -> Dict[str, Any]:
-        deadline = time.monotonic() + float(
-            timeout_seconds
-            if timeout_seconds is not None
-            else os.environ.get("SIMSTACK_FILE_TRANSFER_TIMEOUT_SECONDS", "3600")
-        )
-        interval = float(
-            poll_interval_seconds
-            if poll_interval_seconds is not None
-            else os.environ.get("SIMSTACK_FILE_TRANSFER_POLL_SECONDS", "5")
-        )
-
-        last_status = "unknown"
-        while time.monotonic() < deadline:
-            transfer = self.get_transfer(transfer_id)
-            last_status = str(transfer.get("status", "unknown"))
-            if last_status in {"uploaded", "target_downloading", "completed"}:
-                return transfer
-            if last_status in {"failed", "expired"}:
-                raise FileTransferError(
-                    f"Transfer {transfer_id} failed with status {last_status}: "
-                    f"{transfer.get('error_message')}"
-                )
-            time.sleep(max(interval, 0.1))
-
-        raise FileTransferTimeout(
-            f"Timed out waiting for transfer {transfer_id} to upload; last status was {last_status}."
-        )
-
-    def upload_file(
-        self, path: Path, *, file_stack_id: str, source_resource: str, snapshot_transfer_id: str | None = None
-    ) -> Dict[str, Any]:
-        """Publish a requested resource-local file through the object API."""
-        from datetime import datetime
-        from simstack.models.file_instance import FileInstance
-        from simstack.models.files import FileStack
-        from simstack.util.object_transfer import ObjectFileClient
-
-        path = Path(path)
-        size = path.stat().st_size
-        checksum = hash_file(path)
-        value = FileStack(id=file_stack_id, name=path.name, size=size, hash=checksum,
-            locations=[FileInstance(path=str(path.resolve()), resource=source_resource,
-                created_at=datetime.now(), size_bytes=size, checksum_sha256=checksum)])
-        client = ObjectFileClient(server_url=self.server_url, runner_token=self._runner_token,
-            timeout_seconds=self.timeout_seconds, rotate_credentials=self.rotate_credentials,
-            account_id=self.account_id)
-        return client.publish(value, path, snapshot_transfer_id=snapshot_transfer_id)
 
     def download_file(self, transfer_id: str, target_path: Path) -> DownloadResult:
         from simstack.util.object_transfer import download_object
@@ -384,19 +297,3 @@ def transfer_resource_name(value: Any) -> str:
         return token_resource
     # TODO: Artem we get here only when resource is self and no runner token is configured. We should probably raise an error here.
     return name
-
-
-def first_available_remote_location(
-    locations: Iterable[Any], local_resource: Any
-) -> Any | None:
-    local_resource_str = transfer_resource_name(local_resource)
-    for location in locations:
-        if (
-            transfer_resource_name(getattr(location, "resource", ""))
-            == local_resource_str
-        ):
-            continue
-        if getattr(location, "status", "available") != "available":
-            continue
-        return location
-    return None
