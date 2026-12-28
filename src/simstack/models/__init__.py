@@ -29,7 +29,13 @@ from .datasettuple import (
     DataSetTupleSelection,
     DataSetTupleSelectionField,
 )
-from .dataset import DataSet, DataSetSection, DataSetSelection, DataSetSelectionField
+from .dataset import (
+    DataSet,
+    DataSetSection,
+    DataSetSelection,
+    DataSetSelectionField,
+    SpecificDataSetSelection,
+)
 from .dataset_metadata import DataSetMetadata, DataSetMetadataTemplate
 from .images2d import Image2DArtifactModel
 
@@ -60,6 +66,7 @@ __all__ = [
     "DataSet",
     "DataSetSection",
     "DataSetSelection",
+    "SpecificDataSetSelection",
     "DataSetTuple",
     "DataSetTupleSection",
     "DataSetTupleSelectionField",
