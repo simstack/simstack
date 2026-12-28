@@ -1,11 +1,106 @@
 import pytest
 from datetime import datetime
 import uuid
+from odmantic import Model, ObjectId, Reference
 
 from simstack.core.context import context
-from simstack.models.dataset import DataSet, DataSetSection
+from simstack.models.dataset import (
+    DataSet,
+    DataSetSection,
+    DataSetSelection,
+    DataSetSelectionField,
+    SpecificDataSetSelection,
+)
 from simstack.models.dataset_metadata import DataSetMetadata
-from simstack.models import FloatData, StringData
+from simstack.models import FloatData, StringData, simstack_model
+
+
+@simstack_model
+class PersistedSpecificDataSetSelectionInput(Model):
+    selection: DataSetSelection = Reference()
+    preset: SpecificDataSetSelection = Reference()
+
+
+@pytest.mark.asyncio
+async def test_specific_dataset_selection_persists_with_selection(initialized_context):
+    dataset_type = StringData(value="spectra")
+    dataset_name = StringData(value="sample")
+    section_name = StringData(value="default")
+
+    preset = SpecificDataSetSelection(
+        dataset_type=dataset_type,
+        dataset_name=dataset_name,
+        section_name=section_name,
+    )
+    selection = DataSetSelection(
+        dataset_id=ObjectId(),
+        dataset_selection_fields=[
+            DataSetSelectionField(section_name="default", indices=[3])
+        ],
+    )
+    input_model = PersistedSpecificDataSetSelectionInput(
+        selection=selection,
+        preset=preset,
+    )
+    assert "preset" in PersistedSpecificDataSetSelectionInput.__references__
+    assert input_model.model_dump_doc()["preset"] == preset.id
+    await context.db.save(selection)
+    await context.db.save(input_model)
+    persisted_dataset_type = await context.db.find_one(
+        StringData,
+        StringData.id == dataset_type.id,
+    )
+    assert persisted_dataset_type is not None
+    assert persisted_dataset_type.value == "spectra"
+
+    models_to_persist = (
+        dataset_type,
+        dataset_name,
+        section_name,
+        preset,
+        selection,
+        input_model,
+    )
+    for model in models_to_persist:
+        await context.db.collection(type(model)).replace_one(
+            {"_id": model.id}, model.model_dump_doc(), upsert=True
+        )
+
+    stored_input = await context.db.collection(
+        PersistedSpecificDataSetSelectionInput
+    ).find_one({"_id": input_model.id})
+    assert stored_input is not None
+    stored_preset = await context.db.collection(SpecificDataSetSelection).find_one(
+        {"_id": preset.id}
+    )
+    assert stored_preset is not None
+    stored_selection = await context.db.collection(DataSetSelection).find_one(
+        {"_id": selection.id}
+    )
+    hydrated_type = await context.db.find_one(
+        StringData,
+        StringData.id == dataset_type.id,
+    )
+    rehydrated_preset = SpecificDataSetSelection(
+        id=stored_preset["_id"],
+        dataset_type=hydrated_type,
+        dataset_name=StringData.model_validate(stored_preset["dataset_name"]),
+        section_name=StringData.model_validate(stored_preset["section_name"]),
+    )
+    rehydrated_input = PersistedSpecificDataSetSelectionInput(
+        id=stored_input["_id"],
+        preset=rehydrated_preset,
+        selection=DataSetSelection.model_validate(stored_selection),
+    )
+
+    assert stored_input["preset"] == preset.id
+    assert stored_input["selection"] == selection.id
+    assert stored_preset["dataset_type"] == dataset_type.id
+    assert rehydrated_input.preset.dataset_type.value == "spectra"
+    assert rehydrated_input.preset.dataset_name.value == "sample"
+    assert rehydrated_input.preset.section_name.value == "default"
+    assert rehydrated_input.selection.dataset_id == selection.dataset_id
+    assert rehydrated_input.selection.dataset_selection_fields[0].indices == [3]
 
 class TestDataSetSection:
     """Test cases for DataSetSection functionality."""
