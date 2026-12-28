@@ -1,8 +1,10 @@
 import uuid
 from typing import Dict, Iterator, Union, Tuple, KeysView, ValuesView, ItemsView, List, Optional, Any
 from odmantic import Model, ObjectId, EmbeddedModel, Field, Reference
+from pydantic import field_validator
 from simstack.core.asnyc_helper import async_helper
 from simstack.models import simstack_model
+from simstack.models.base_types import StringData
 from simstack.models.dataset_metadata import DataSetMetadata
 from simstack.util.make_table import make_column_defs_instance
 from simstack.util.make_table import make_table_entries_helper
@@ -370,6 +372,36 @@ class DataSet(Model):
 class DataSetSelectionField(EmbeddedModel):
     section_name: str = Field(default="default")
     indices: List[int] = Field(default_factory=list)
+
+
+@simstack_model
+class SpecificDataSetSelection(Model):
+    field_name: str = "SpecificDataSetSelection"
+    dataset_type: StringData = Reference()
+    dataset_name: Optional[StringData] = None
+    section_name: Optional[StringData] = None
+
+    async def save(self, db):
+        await db.save(self.dataset_type)
+        await db.save_unchecked(self)
+
+    @field_validator("dataset_type")
+    @classmethod
+    def validate_dataset_type(cls, value: StringData) -> StringData:
+        if not value.value.strip():
+            raise ValueError("dataset_type must not be blank")
+        return value
+
+    @field_validator("dataset_name", "section_name", mode="before")
+    @classmethod
+    def blank_optional_values_are_absent(cls, value):
+        if isinstance(value, StringData) and not value.value.strip():
+            return None
+        if isinstance(value, dict) and isinstance(value.get("value"), str):
+            if not value["value"].strip():
+                return None
+        return value
+
 
 @simstack_model
 class DataSetSelection(Model):
